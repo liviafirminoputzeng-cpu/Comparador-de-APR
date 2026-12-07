@@ -260,9 +260,10 @@ def gerar_bowtie_novo(cenario, apr):
         no = _texto(cenario.get("Nó", ""))
         sistema = _texto(cenario.get("Sistema", "")).replace("\n", " ")
         relatorio = _texto(apr.get("relatorio", ""))
-        _escrever(bt, "C1", f"CASO: SISTEMA APR - NÓ {no} - {sistema}")
+        cabecalho = f"NÓ {no} - {sistema}" if cenario.get("Nó") is not None else f"SISTEMA SEM NÓ NUMERADO - {sistema}"
+        _escrever(bt, "C1", f"CASO: SISTEMA APR - {cabecalho}")
         _escrever(bt, "C2", f"CENÁRIO {cenario.get('ID', '')} - APR - {relatorio}")
-        _escrever(bt, "C4", f"NÓ {no} - {sistema}")
+        _escrever(bt, "C4", cabecalho)
         id_bowtie = _texto(cenario.get("ID", ""))
         _escrever(bt, "W4", "ID")
         _escrever(bt, "W5", id_bowtie)

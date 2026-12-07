@@ -1,57 +1,24 @@
-# Comparador de APR e BowTies por cenário
+# Comparador de APR, HAZOP IV/V e matriz APR
 
-## Acompanhamento de BowTies sem conexão à API do Drive
+O site tem três funções independentes no topo:
 
-No topo, selecione **Comparador de APR**, **Acompanhamento de BowTies** ou
-**Planilha de carga**.
-Após extrair e comparar as duas APRs, a aba **Gerar planilha Excel** oferece
-um download `.xlsx` por projeto com os candidatos da APR atualizada. A planilha
-copia as abas `Painel`, `Controle` e `Equipe` do modelo enviado e mantém suas
-cores, validações, fórmulas e gráfico. O site não define responsável, datas
-ou se um BowTie existente precisará de correção; a equipe preencherá isso.
+- **Comparador de APR:** comparação de duas revisões, candidatos a BowTie e geração dos BowTies existentes.
+- **HAZOP IV/V:** recebe um PDF HAZOP, seleciona cenários com severidade IV ou V em S, P, M ou I e entrega uma planilha `.xlsx`.
+- **Matriz APR IV/V:** recebe somente a APR atualizada, seleciona cenários IV/V e preenche o bloco APR do modelo `assets/modelo_matriz_apr_hazop.xlsx`. O bloco HAZOP e o número do BowTie ficam vazios para preenchimento posterior.
 
-O coordenador envia o Excel à
-[pasta compartilhada da PUTZ](https://drive.google.com/drive/folders/1ichy39_gjGtfzALO66pe275YxY-HdRSh?usp=drive_link)
-manualmente e copia o link do arquivo. A aba `Controle` inclui a etapa de
-produção da planilha e a atribuição a um dos dois estagiários; o `Painel`
-resume a produção dos itens classificados como `Novo`. Na aba **Planilhas compartilhadas**,
-pode colar nome do projeto e o **link da planilha, nunca o da pasta**. É
-possível preparar vários projetos na mesma sessão, mover sua posição com
-**↑/↓** e excluí-los da lista preparada. A tela gera o arquivo
-`links_acompanhamento.json` na ordem escolhida; para que todos vejam as
-inclusões, mudanças de ordem ou exclusões,
-substitua esse arquivo no repositório GitHub e faça o commit. O site não
-grava dados persistentes no servidor. Consulte
-[`GUIA_ACOMPANHAMENTO.md`](GUIA_ACOMPANHAMENTO.md) para o passo a passo.
-Não sobrescreva o catálogo existente ao atualizar o código do programa.
+As áreas de acompanhamento e planilha de carga não integram esta versão.
 
-Não é necessário criar projeto Google Cloud, configurar OAuth nem usar Secrets
-do Streamlit para esse fluxo. O Drive continua sendo necessário se a equipe
-quiser editar o mesmo Excel online; o GitHub já usado pelo site guarda a lista
-de links. Se o repositório for público, nomes e URLs do catálogo também serão
-públicos, mesmo que os arquivos do Drive mantenham acesso restrito.
+## APR sem número de nó
+
+O extrator reconhece cabeçalhos como `Nó 01 - Sistema de Gás`, `Sistema: Sistema de Gás`, `Título do cenário: Sistema de Gás`, `Planilha 03 - Sistema de Gás` e um título imediatamente antes de `Situação do Estudo:`. Quando o PDF não informa número de nó, a coluna **Nó** fica vazia; o título extraído entra em **Sistema** e um ID técnico começando por `SEM-NÓ-` evita colisões. Esse ID identifica a linha no processamento e **não é um número de nó informado pela APR**. Se nem o título for reconhecido, o trecho de análise é usado como apoio, quando existir. Na comparação, correspondências com nó ausente são marcadas **REVISAR**. Confira os títulos e os pares antes de utilizar os resultados.
 
 ## O que o site entrega
 
 - Um Excel com a comparação entre as duas versões da APR e os candidatos a BowTie.
+- Um Excel independente com os cenários IV/V do HAZOP enviado.
+- Um Excel independente com a matriz APR preenchida com os cenários IV/V da APR atualizada.
 - Um BowTie novo por cenário da APR atualizada, em `.xlsx`, no desenho do arquivo `NÓ_1.xlsx`. Você pode baixar um arquivo ou todos em ZIP.
 - A atualização individual de um BowTie `.xlsm` existente, mantendo o desenho e os macros desse arquivo enviado. Para isso, selecione o cenário correspondente e envie o `.xlsm` no campo opcional.
-- Na área **Planilha de carga**, envie um BowTie `.xlsx` ou `.xlsm` para baixar
-  um Excel com as abas `Def` e `Data`. A aba `Def` recebe o nó, evento topo,
-  ameaças e consequências da aba `BT`; `Data` reúne as linhas preenchidas das
-  abas de barreiras `B1`, `B2` etc. Os estilos, cabeçalhos, larguras e filtros
-  seguem o modelo enviado. Os registros de exemplo do modelo são removidos.
-  Se `SITE_CODE`, `AREA_CODE` ou `ID` não estiverem no BowTie, o site avisa e
-  deixa as células correspondentes vazias. O Excel gerado não inclui macros;
-  o BowTie de entrada permanece intacto.
-- Para processar vários BowTies, entre em **Planilha de carga → Vários BowTies
-  em ZIP** e envie um arquivo `.zip` contendo os `.xlsx` e/ou `.xlsm`. O site
-  disponibiliza um ZIP com uma planilha de carga por BowTie, mantendo nomes
-  distintos mesmo que dois arquivos em pastas diferentes tenham o mesmo nome.
-  Pastas e arquivos que não são Excel são ignorados. Se um dos BowTies Excel
-  estiver inválido, o site mostra qual é e não libera um lote incompleto;
-  corrija-o ou retire-o do ZIP e envie novamente. Os avisos por BowTie podem
-  ser conferidos antes do download.
 
 Na aba **BT**, entram apenas o evento topo, as ameaças e as consequências. As colunas B1 a B10 mantêm suas cores e ficam livres de textos das salvaguardas. Cada salvaguarda identificada na APR vai para a aba de barreiras correspondente; os modos de detecção não entram nos BowTies. Nos itens **SM2, SM7, SM8 e SM10**, o código vai para a coluna **TAG** e o restante do texto vai para a descrição. Os demais campos de TAG só são preenchidos se houver evidência na APR. Todo o texto visível nas planilhas geradas é convertido para letras maiúsculas. As tabelas terminam na última linha preenchida, respeitando as linhas de cabeçalho e as mesclagens necessárias. As cores, cabeçalhos, larguras e estilos vêm do modelo original; novas ameaças e consequências repetem a formatação das anteriores. Nos BowTies novos, classificações que precisam de confirmação vão para a aba **A_conferir**. Informações de SAP, FLOC e outras fontes não enviadas com a APR não são preenchidas.
 
@@ -60,6 +27,10 @@ Nas abas de barreiras, a coluna **ID** de cada linha preenchida usa `=BT!$W$5`. 
 O novo arquivo `.xlsx` não tem macros porque o modelo `NÓ_1.xlsx` também não tem. Os macros de um `.xlsm` que você enviar para atualização são mantidos. A atualização preserva outros dados já existentes no BowTie enviado para sua conferência; esses dados anteriores não são confirmados pela APR. Confira as classes das barreiras e o conteúdo dos arquivos antes de usá-los.
 
 ## Usar no site
+
+Selecione a função desejada no topo. Para **HAZOP IV/V**, envie somente o relatório HAZOP e baixe o Excel. Para **Matriz APR IV/V**, envie somente a APR atualizada e baixe a matriz. Na matriz, o campo de número de Evento Topo/BT não é inferido pela severidade.
+
+Para continuar usando o comparador:
 
 1. Envie os PDFs da APR antiga e da APR atualizada, nessa ordem.
 2. Clique em **Extrair cenários das duas APRs** e depois em **Comparar os cenários**.
@@ -74,26 +45,14 @@ Abra esta pasta no VS Code. No terminal PowerShell, execute:
 
 ```powershell
 py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m streamlit run app.py
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-Se `.venv` já existe, execute apenas os três últimos comandos. Se o site já está rodando, interrompa-o no terminal com `Ctrl+C` antes de iniciá-lo novamente.
+Se `.venv` já existe, execute apenas os dois últimos comandos. Se o site já está rodando, interrompa-o no terminal com `Ctrl+C` antes de iniciá-lo novamente.
 
-## Atualizar o site publicado
+## Integrar ao site publicado
 
-Copie **todos os arquivos e a pasta `assets`** deste pacote para o repositório
-usado pelo Streamlit. Preserve os caminhos `assets/modelo_no1.xlsx`,
-`assets/modelo_no.xlsm`, `assets/modelo_resultado_apr.xlsx` e
-`assets/putz_identidade.webp`, além do novo
-`assets/modelo_planilha_carga.xlsx`. Envie os arquivos atualizados para a mesma
-branch configurada para executar `app.py`. **Preserve no GitHub o arquivo
-`links_acompanhamento.json` que já reúne seus projetos.** Ele não está neste
-pacote de atualização para evitar a perda de links cadastrados. Não envie
-`.venv`, PDFs de clientes ou arquivos Excel de teste ao repositório.
+**Confira primeiro a versão no GitHub.** Este pacote foi preparado com base no ZIP de 12/11/2026 disponível no projeto. Se o repositório atual recebeu mudanças depois desse ZIP, integre as alterações aos arquivos atuais antes de publicar; substituir `app.py` pela cópia do pacote pode apagar funcionalidades mais recentes. A área de planilha de carga não existia nesse ZIP; sua remoção no site publicado depende da integração com o código atual.
 
-Ao trocar a versão anterior com API do Google, os arquivos antigos
-`acompanhamento_drive_ui.py`, `drive_acompanhamento.py`, `autorizar_drive.py`
-e `GUIA_GOOGLE_DRIVE.md` não são mais utilizados e podem ser retirados do
-repositório. O novo `links_acompanhamento.json` deve ficar ao lado de `app.py`.
+Os arquivos de HAZOP são `hazop.py`, `analise_export.py` e `assets/modelo_matriz_apr_hazop.xlsx`. A leitura de APR sem nó exigiu ajustes em `app.py`, `extracao.py`, `comparacao.py`, `exportacao.py`, `bowtie_excel.py` e `bowtie_modelo_no1.py`. Na integração, remova o menu e os arquivos das antigas áreas de acompanhamento e planilha de carga, preservando o comparador e os BowTies atuais. Não envie `.venv`, PDFs de clientes ou arquivos Excel de teste ao repositório.

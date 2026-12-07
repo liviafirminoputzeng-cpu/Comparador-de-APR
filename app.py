@@ -19,6 +19,8 @@ from comparacao import (
 )
 from extracao import extrair_cenarios_pdf
 from exportacao import gerar_excel, nome_arquivo_excel
+from hazop import extrair_hazop, severidade_iv_v
+from analise_export import excel_hazop, excel_matriz_apr
 
 
 st.set_page_config(
@@ -26,23 +28,6 @@ st.set_page_config(
     page_icon="📋",
     layout="wide",
 )
-
-area = st.radio(
-    "Escolha uma área do site",
-    ["Comparador de APR", "Acompanhamento de BowTies", "Planilha de carga"],
-    horizontal=True,
-    key="area_site",
-)
-if area == "Acompanhamento de BowTies":
-    from acompanhamento_manual_ui import mostrar_acompanhamento
-
-    mostrar_acompanhamento()
-    st.stop()
-if area == "Planilha de carga":
-    from planilha_carga_ui import mostrar_planilha_carga
-
-    mostrar_planilha_carga()
-    st.stop()
 
 CAMINHO_CAPA = Path(__file__).resolve().parent / "assets" / "putz_identidade.webp"
 capa = (
@@ -90,11 +75,82 @@ st.markdown(
     <div class="putz-hero">
       <span class="putz-eyebrow">PUTZ TECNOLOGIA</span>
       <h1>Comparador de revisões de APR</h1>
-      <p>Compare as revisões, encontre as mudanças e gere os BowTies dos cenários.</p>
+      <p>Compare APRs, filtre cenários HAZOP IV/V e prepare a matriz APR.</p>
     </div>
     """,
     unsafe_allow_html=True,
 )
+
+area = st.radio(
+    "Escolha uma função",
+    ["Comparador de APR", "HAZOP IV/V", "Matriz APR IV/V"],
+    horizontal=True,
+    key="area_site",
+)
+
+if area == "HAZOP IV/V":
+    st.subheader("Filtrar cenários de severidade IV ou V no HAZOP")
+    st.caption("Critério: IV ou V em pelo menos uma das dimensões S, P, M ou I.")
+    arquivo_hazop = st.file_uploader("Envie o relatório HAZOP em PDF", type=["pdf"], key="hazop_pdf")
+    if arquivo_hazop is not None:
+        assinatura = hashlib.sha256(arquivo_hazop.getvalue()).hexdigest()
+        if st.session_state.get("assinatura_hazop_excel") != assinatura:
+            st.session_state.pop("hazop_excel", None)
+            try:
+                with st.spinner("Lendo todas as páginas e conferindo os cenários do HAZOP..."):
+                    dados_hazop = extrair_hazop(arquivo_hazop.getvalue())
+                    arquivo_excel_hazop, quantidade = excel_hazop(dados_hazop["cenarios"])
+                st.session_state["hazop_excel"] = arquivo_excel_hazop
+                st.session_state["hazop_quantidade"] = quantidade
+                st.session_state["hazop_total"] = len(dados_hazop["cenarios"])
+                st.session_state["assinatura_hazop_excel"] = assinatura
+            except Exception as erro:
+                st.error("Não foi possível gerar a planilha HAZOP. Confira o PDF enviado.")
+                st.code(str(erro))
+        if st.session_state.get("hazop_excel") is not None and st.session_state.get("assinatura_hazop_excel") == assinatura:
+            st.write(f"**{st.session_state['hazop_quantidade']}** cenários IV/V em **{st.session_state['hazop_total']}** cenários encontrados.")
+            st.download_button(
+                "Baixar cenários HAZOP IV/V em Excel",
+                data=st.session_state["hazop_excel"],
+                file_name="HAZOP_Cenarios_IV_V.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                type="primary",
+            )
+    st.stop()
+
+if area == "Matriz APR IV/V":
+    st.subheader("Matriz APR IV/V")
+    st.write("Envie somente a APR mais atual. O bloco HAZOP da matriz ficará vazio para a correlação posterior.")
+    arquivo_matriz = st.file_uploader("APR atualizada em PDF", type=["pdf"], key="apr_matriz_pdf")
+    if arquivo_matriz is not None:
+        assinatura = hashlib.sha256(arquivo_matriz.getvalue()).hexdigest()
+        if st.session_state.get("assinatura_matriz_excel") != assinatura:
+            st.session_state.pop("matriz_excel", None)
+            try:
+                with st.spinner("Extraindo a APR e preenchendo o modelo da matriz..."):
+                    dados_apr = extrair_cenarios_pdf(arquivo_matriz.getvalue())
+                    modelo = Path(__file__).resolve().parent / "assets" / "modelo_matriz_apr_hazop.xlsx"
+                    arquivo_excel_matriz, quantidade = excel_matriz_apr(
+                        dados_apr["cenarios"], dados_apr["relatorio"], modelo
+                    )
+                st.session_state["matriz_excel"] = arquivo_excel_matriz
+                st.session_state["matriz_quantidade"] = quantidade
+                st.session_state["matriz_total"] = len(dados_apr["cenarios"])
+                st.session_state["assinatura_matriz_excel"] = assinatura
+            except Exception as erro:
+                st.error("Não foi possível gerar a matriz. Confira o PDF e o modelo.")
+                st.code(str(erro))
+        if st.session_state.get("matriz_excel") is not None and st.session_state.get("assinatura_matriz_excel") == assinatura:
+            st.write(f"**{st.session_state['matriz_quantidade']}** cenários APR IV/V em **{st.session_state['matriz_total']}** cenários encontrados.")
+            st.download_button(
+                "Baixar matriz APR IV/V em Excel",
+                data=st.session_state["matriz_excel"],
+                file_name="Matriz_APR_IV_V.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                type="primary",
+            )
+    st.stop()
+
 st.caption("Envie as duas APRs em PDF para começar. A comparação e os BowTies ficam em áreas separadas.")
 
 coluna_antiga, coluna_atualizada = st.columns(2)
@@ -286,6 +342,18 @@ if (
         st.write(
             f"**Aprovação:** "
             f"{atualizada['aprovacao'] or 'Não identificada'}"
+        )
+
+    sem_no = [
+        (rotulo, c)
+        for rotulo, documento in (("antiga", antiga), ("atualizada", atualizada))
+        for c in documento["cenarios"] if c.get("Nó") is None
+    ]
+    if sem_no:
+        st.warning(
+            f"{len(sem_no)} cenário(s) sem nó numerado. O título do sistema/"
+            "cenário foi usado como referência. Confira as correspondências "
+            "marcadas REVISAR no Excel; nenhum número de nó foi criado."
         )
 
     colunas_visualizacao = [
@@ -580,10 +648,7 @@ if (
                 )
 
             with aba_previa_bowtie:
-                st.write(
-                    "Selecione um nó e, em seguida, o desvio que será usado como "
-                    "evento topo da prévia."
-                )
+                st.write("Selecione o nó ou o título do sistema e depois o desvio da prévia.")
                 mostrar_todos = st.checkbox(
                     "Mostrar também desvios não candidatos",
                     value=False,
@@ -608,17 +673,17 @@ if (
                         "na APR atualizada."
                     )
                 else:
-                    nos_disponiveis = sorted(
-                        {cenario["Nó"] for cenario in cenarios_previa},
-                        key=_numero,
-                    )
+                    nos_disponiveis = list(dict.fromkeys(
+                        (cenario["Nó"], cenario.get("Sistema", "") if cenario["Nó"] is None else "")
+                        for cenario in cenarios_previa
+                    ))
                     sistemas_por_no = {}
                     for no in nos_disponiveis:
                         sistemas = list(
                             dict.fromkeys(
                                 str(cenario.get("Sistema", "") or "")
                                 for cenario in cenarios_previa
-                                if cenario["Nó"] == no
+                                if (cenario["Nó"], cenario.get("Sistema", "") if cenario["Nó"] is None else "") == no
                             )
                         )
                         sistemas_por_no[no] = " / ".join(
@@ -627,16 +692,15 @@ if (
 
                     coluna_no, coluna_desvio = st.columns([1, 2])
                     with coluna_no:
-                        if st.session_state.get("no_previa_bowtie") not in (
-                            None,
-                            *nos_disponiveis,
-                        ):
+                        if st.session_state.get("no_previa_bowtie") not in nos_disponiveis:
                             st.session_state.pop("no_previa_bowtie", None)
                         no_selecionado = st.selectbox(
-                            "Nó",
+                            "Nó / título",
                             nos_disponiveis,
                             format_func=lambda no: (
-                                f"Nó {no} — {sistemas_por_no.get(no, '')}"
+                                f"Nó {no[0]} — {sistemas_por_no.get(no, '')}"
+                                if no[0] is not None else
+                                f"Sem nó numerado — {sistemas_por_no.get(no, '') or 'Título não identificado'}"
                             ),
                             key="no_previa_bowtie",
                         )
@@ -644,7 +708,7 @@ if (
                     cenarios_do_no = [
                         cenario
                         for cenario in cenarios_previa
-                        if cenario["Nó"] == no_selecionado
+                        if (cenario["Nó"], cenario.get("Sistema", "") if cenario["Nó"] is None else "") == no_selecionado
                     ]
                     cenarios_por_id = {
                         cenario["ID"]: cenario for cenario in cenarios_do_no
@@ -704,7 +768,7 @@ if (
                     "Escolha o cenário para baixar ou atualizar",
                     opcoes,
                     format_func=lambda i: (
-                        f"Nó {cenarios_bowtie[i].get('Nó', '')} | "
+                        f"{('Nó ' + str(cenarios_bowtie[i]['Nó'])) if cenarios_bowtie[i].get('Nó') is not None else ('Sem nó — ' + str(cenarios_bowtie[i].get('Sistema') or 'título não identificado'))} | "
                         f"{cenarios_bowtie[i].get('ID', '')} | "
                         f"{str(cenarios_bowtie[i].get('Perigo', '')).replace(chr(10), ' ')}"
                     ),

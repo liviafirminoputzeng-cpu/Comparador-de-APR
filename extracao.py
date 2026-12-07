@@ -135,6 +135,34 @@ def _separar_protecoes(texto):
     )
 
 
+def _cabecalho_apr(texto):
+    """Lê o título da seção sem presumir que toda APR enumere os nós."""
+    linhas = [_limpar(linha) for linha in texto.splitlines()]
+    padrao_no = re.compile(r"^N[oóº°]\s*(?:n[.º°]\s*)?(\d+(?:[.,]\d+)*)\s*[-–:]\s*(.+)$", re.I)
+    padrao_titulo = re.compile(
+        r"^(?:t[ií]tulo(?:\s+do\s+cen[aá]rio)?|sistema|"
+        r"n[oóº°](?!\s*\d)|planilha\s*(?:n[.º°]?\s*)?\d+)\s*[-–:]\s*(.+)$",
+        re.I,
+    )
+    for linha in linhas:
+        tem_situacao = bool(re.search(r"\bSitua[cç][aã]o\s+do\s+Estudo\s*:", linha, re.I))
+        linha = re.split(r"\bSitua[cç][aã]o\s+do\s+Estudo\s*:", linha, maxsplit=1, flags=re.I)[0].strip()
+        achado = padrao_no.match(linha)
+        if achado:
+            numero = achado.group(1).replace(",", ".")
+            return (int(numero) if numero.isdigit() else numero), achado.group(2).strip()
+        achado = padrao_titulo.match(linha)
+        if achado and achado.group(1).strip():
+            return None, achado.group(1).strip()
+        # Em alguns relatórios só o título aparece no lugar onde ficaria
+        # "Nó 01 - ...", imediatamente antes de "Situação do Estudo".
+        if tem_situacao and len(linha) >= 8 and not re.match(
+            r"^(?:atividade|processo|relat[oó]rio|aprova[cç][aã]o|data|trecho)", linha, re.I
+        ):
+            return None, linha
+    return None, ""
+
+
 def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
     if isinstance(arquivo, bytes):
         arquivo = io.BytesIO(arquivo)
@@ -143,7 +171,9 @@ def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
     atual = None
     no_atual = None
     sistema_atual = ""
+    grupo_sem_no = 0
     trecho_atual = ""
+    documentos_atual = ""
     relatorio = ""
     aprovacao = ""
 
@@ -153,14 +183,16 @@ def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
         for numero_pagina, pagina in enumerate(pdf.pages, start=1):
             texto_pagina = pagina.extract_text() or ""
 
-            resultado_no = re.search(
-                r"N[oó]\s+(\d+)\s*-\s*(.*?)\s+Situa[cç][aã]o\s+do\s+Estudo",
-                texto_pagina,
-                flags=re.IGNORECASE | re.DOTALL,
-            )
-            if resultado_no:
-                no_atual = int(resultado_no.group(1))
-                sistema_atual = _limpar(resultado_no.group(2)).replace("\n", " ")
+            novo_no, novo_titulo = _cabecalho_apr(texto_pagina)
+            if novo_titulo:
+                if (novo_no, novo_titulo.casefold()) != (no_atual, sistema_atual.casefold()):
+                    documentos_atual = ""
+                    trecho_atual = ""
+                    atual = None
+                    if novo_no is None:
+                        grupo_sem_no += 1
+                no_atual = novo_no
+                sistema_atual = novo_titulo
 
             tabelas = pagina.find_tables()
             for tabela in tabelas:
@@ -204,6 +236,15 @@ def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
                             maxsplit=1,
                             flags=re.IGNORECASE,
                         )[0].strip()
+                        if no_atual is None and not sistema_atual and trecho_atual:
+                            grupo_sem_no += 1
+                            sistema_atual = trecho_atual
+
+                    if re.search(r"Documentos\s+de\s+Refer[eê]ncia:", texto_linha, re.I):
+                        documentos_atual = re.split(
+                            r"Documentos\s+de\s+Refer[eê]ncia:\s*",
+                            texto_linha, maxsplit=1, flags=re.I,
+                        )[-1].strip()
 
                     if len(linha) not in (17, 18):
                         continue
@@ -234,11 +275,19 @@ def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
                     inicia_cenario = numero_cenario.isdigit()
 
                     if inicia_cenario:
+                        # O identificador SEM-NÓ é interno e jamais vira um nó
+                        # inventado. O índice de extração evita colisões quando
+                        # o PDF reinicia a numeração de cenários em outro título.
+                        identificador = (
+                            f"N{no_atual}.{numero_cenario}" if no_atual is not None
+                            else f"SEM-NÓ-{max(1, grupo_sem_no)}.{numero_cenario}.{len(cenarios) + 1}"
+                        )
                         atual = {
-                            "ID": f"N{no_atual}.{numero_cenario}",
+                            "ID": identificador,
                             "Nó": no_atual,
                             "Sistema": sistema_atual,
                             "Trecho de análise": trecho_atual,
+                            "Documentos de referência": documentos_atual,
                             "Cenário": int(numero_cenario),
                             "Perigo": _valor_linha(linha, "perigo"),
                             "Causas": _valor_linha(linha, "causas"),

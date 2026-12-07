@@ -560,8 +560,9 @@ def gerar_bowtie(cenario, apr_atualizada, modelo=None, cenario_antigo=None):
     sistema = _texto(cenario.get("Sistema", "")).replace("\n", " ")
     perigo = _texto(cenario.get("Perigo", "")).replace("\n", " ")
     relatorio = _texto(apr_atualizada.get("relatorio", ""))
-    _escrever(bt, "C2", " | ".join(x for x in (f"NÓ {no} - {sistema}", f"CENÁRIO {cenario.get('ID', '')}", relatorio) if x))
-    _escrever(bt, "C4", f"NÓ {no} - {sistema}")
+    cabecalho = f"NÓ {no} - {sistema}" if cenario.get("Nó") is not None else f"SISTEMA SEM NÓ NUMERADO - {sistema}"
+    _escrever(bt, "C2", " | ".join(x for x in (cabecalho, f"CENÁRIO {cenario.get('ID', '')}", relatorio) if x))
+    _escrever(bt, "C4", cabecalho)
     _escrever(bt, "Z6", perigo)
     _preencher_bt_existente(bt, causas, efeitos, perigo)
     id_bowtie = _valor(bt, "W5", strings) or _texto(cenario.get("ID", ""))
@@ -642,7 +643,8 @@ def gerar_bowtie(cenario, apr_atualizada, modelo=None, cenario_antigo=None):
 
 
 def nome_bowtie(cenario, atualizado=False):
-    no = re.sub(r"[^a-zA-Z0-9_-]", "", str(cenario.get("Nó", "")))
+    no = (re.sub(r"[^a-zA-Z0-9_-]", "", str(cenario["Nó"]))
+          if cenario.get("Nó") is not None else "SemNo")
     id_ = re.sub(r"[^a-zA-Z0-9_.-]", "", str(cenario.get("ID", "")))
     extensao = "xlsm" if atualizado else "xlsx"
     return f"BowTie_No{no}_{id_}{'_atualizado' if atualizado else ''}.{extensao}"

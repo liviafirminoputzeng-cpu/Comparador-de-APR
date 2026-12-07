@@ -234,6 +234,10 @@ def _avaliar_correspondencia(
         motivos.append(f"nome do desvio com similaridade de {perigo * 100:.1f}%")
     if not mesmo_sistema:
         motivos.append("cenários localizados em sistemas diferentes")
+    if antigo.get("Nó") is None or atualizado.get("Nó") is None:
+        motivos.append("nó não numerado em pelo menos uma APR; conferir o título do cenário")
+    if not _normalizar(antigo.get("Sistema")) or not _normalizar(atualizado.get("Sistema")):
+        motivos.append("título do cenário não identificado em pelo menos uma APR")
     if origem == "Possível unificação":
         motivos.append("possível unificação de dois cenários antigos")
 

@@ -959,23 +959,31 @@ def _criar_resumo(
         for coluna in range(1, 4):
             _estilo_corpo(ws.cell(linha, coluna))
 
-    secao(46, ["Cenários por nó", f"Rev {codigo_c}", f"Rev {codigo_k}"])
-    for no in range(1, 11):
-        linha = 46 + no
+    secao(46, ["Cenários por nó ou título", f"Rev {codigo_c}", f"Rev {codigo_k}"])
+    def agrupamento(c):
+        no = c.get("Nó")
+        return ("Nó", no) if no is not None else ("Título", str(c.get("Sistema", "") or "Título não identificado"))
+    grupos = sorted(
+        {agrupamento(c) for c in antiga["cenarios"] + atualizada["cenarios"]},
+        key=lambda item: (0, tuple(int(n) for n in re.findall(r"\d+", str(item[1]))))
+        if item[0] == "Nó" else (1, str(item[1]).casefold()),
+    )
+    for linha, (tipo, identificador) in enumerate(grupos, 47):
         ws.cell(
             linha,
             1,
-            f"Nó {no}: {codigo_c} = {_sistema_do_no(antiga['cenarios'], no)} | {codigo_k} = {_sistema_do_no(atualizada['cenarios'], no)}",
+            (f"Nó {identificador}: {codigo_c} = {_sistema_do_no(antiga['cenarios'], identificador)} | {codigo_k} = {_sistema_do_no(atualizada['cenarios'], identificador)}"
+             if tipo == "Nó" else f"Sem nó numerado: {identificador}"),
         )
         ws.cell(
             linha,
             2,
-            sum(str(c.get("Nó", "")) == str(no) for c in antiga["cenarios"]),
+            sum(agrupamento(c) == (tipo, identificador) for c in antiga["cenarios"]),
         )
         ws.cell(
             linha,
             3,
-            sum(str(c.get("Nó", "")) == str(no) for c in atualizada["cenarios"]),
+            sum(agrupamento(c) == (tipo, identificador) for c in atualizada["cenarios"]),
         )
         for coluna in range(1, 4):
             _estilo_corpo(ws.cell(linha, coluna))
