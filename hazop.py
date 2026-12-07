@@ -5,7 +5,7 @@ import re
 
 import pdfplumber
 
-from extracao import _juntar, _limpar, _valor_linha
+from extracao import _cabecalho_apr, _juntar, _limpar, _valor_linha
 
 
 def severidade_iv_v(cenario):
@@ -19,17 +19,21 @@ def severidade_iv_v(cenario):
 def _metadados_linha(linha, metadados):
     for celula in linha:
         valor = _limpar(celula)
-        no = re.match(r"^N[oó]\s+(\d+)\s*-\s*([^\n]+)", valor, re.I)
+        no = re.match(r"^N[oó]\s+(\d+(?:[.,]\d+)*)\s*[-–:]\s*([^\n]+)", valor, re.I)
         if no:
-            numero = int(no.group(1))
-            if numero != metadados.get("Nó"):
+            numero_texto = no.group(1).replace(",", ".")
+            numero = int(numero_texto) if numero_texto.isdigit() else numero_texto
+            sistema = re.split(r"\bSitua[cç][aã]o\s+do\s+Estudo\s*:", no.group(2), maxsplit=1, flags=re.I)[0].strip()
+            if (numero, sistema) != (metadados.get("Nó"), metadados.get("Sistema")):
                 metadados["novo_no"] = True
                 metadados["Descrição do nó"] = ""
                 metadados["Fluxogramas"] = ""
             metadados["Nó"] = numero
-            metadados["Sistema"] = no.group(2).strip()
+            metadados["Sistema"] = sistema
         if re.match(r"^N[oó]:", valor, re.I):
             metadados["Descrição do nó"] = re.sub(r"^N[oó]:\s*", "", valor, flags=re.I)
+            if metadados.get("Nó") is None and not metadados.get("Sistema"):
+                metadados["Sistema"] = metadados["Descrição do nó"]
         if re.match(r"^Documentos de Refer[eê]ncia:", valor, re.I):
             metadados["Fluxogramas"] = re.sub(
                 r"^Documentos de Refer[eê]ncia:\s*", "", valor, flags=re.I
@@ -47,6 +51,13 @@ def extrair_hazop(arquivo):
     meta = {"Nó": None, "Sistema": "", "Descrição do nó": "", "Fluxogramas": "", "Relatório": ""}
     with pdfplumber.open(arquivo) as pdf:
         for pagina_num, pagina in enumerate(pdf.pages, 1):
+            no_pagina, titulo_pagina = _cabecalho_apr(pagina.extract_text() or "")
+            if titulo_pagina:
+                if (no_pagina, titulo_pagina) != (meta["Nó"], meta["Sistema"]):
+                    atual = None
+                    meta["Descrição do nó"] = ""
+                    meta["Fluxogramas"] = ""
+                meta["Nó"], meta["Sistema"] = no_pagina, titulo_pagina
             for tabela in pagina.find_tables():
                 for linha in tabela.extract():
                     _metadados_linha(linha, meta)
@@ -63,10 +74,12 @@ def extrair_hazop(arquivo):
                         continue
                     numero = _valor_linha(linha, "cenario")
                     if numero.isdigit():
-                        if meta["Nó"] is None:
-                            raise ValueError(f"Cenário sem nó identificado na página {pagina_num}.")
+                        identificador = (
+                            f"N{meta['Nó']}.{numero}" if meta["Nó"] is not None
+                            else f"SEM-NÓ-P{pagina_num}-C{numero}-E{len(cenarios) + 1}"
+                        )
                         atual = {
-                            "ID": f"N{meta['Nó']}.{numero}",
+                            "ID": identificador,
                             "Nó": meta["Nó"], "Sistema": meta["Sistema"],
                             "Descrição do nó": meta["Descrição do nó"],
                             "Fluxogramas": meta["Fluxogramas"],

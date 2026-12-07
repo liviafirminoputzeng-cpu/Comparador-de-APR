@@ -103,12 +103,22 @@ if area == "HAZOP IV/V":
                 st.session_state["hazop_excel"] = arquivo_excel_hazop
                 st.session_state["hazop_quantidade"] = quantidade
                 st.session_state["hazop_total"] = len(dados_hazop["cenarios"])
+                st.session_state["hazop_sem_no"] = sum(
+                    c.get("Nó") is None for c in dados_hazop["cenarios"]
+                )
                 st.session_state["assinatura_hazop_excel"] = assinatura
             except Exception as erro:
                 st.error("Não foi possível gerar a planilha HAZOP. Confira o PDF enviado.")
                 st.code(str(erro))
         if st.session_state.get("hazop_excel") is not None and st.session_state.get("assinatura_hazop_excel") == assinatura:
             st.write(f"**{st.session_state['hazop_quantidade']}** cenários IV/V em **{st.session_state['hazop_total']}** cenários encontrados.")
+            st.caption("Os nós numerados são ordenados pelo número informado no HAZOP; se não houver número, o título fica ao final da planilha sem criar um nó fictício.")
+            if st.session_state.get("hazop_sem_no", 0):
+                st.warning(
+                    f"{st.session_state['hazop_sem_no']} cenário(s) do relatório "
+                    "não têm nó numerado. Confira o título e o identificador "
+                    "SEM-NÓ na planilha gerada."
+                )
             st.download_button(
                 "Baixar cenários HAZOP IV/V em Excel",
                 data=st.session_state["hazop_excel"],

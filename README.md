@@ -12,6 +12,10 @@ As áreas de acompanhamento e planilha de carga não integram esta versão.
 
 O extrator reconhece cabeçalhos como `Nó 01 - Sistema de Gás`, `Sistema: Sistema de Gás`, `Título do cenário: Sistema de Gás`, `Planilha 03 - Sistema de Gás` e um título imediatamente antes de `Situação do Estudo:`. Quando o PDF não informa número de nó, a coluna **Nó** fica vazia; o título extraído entra em **Sistema** e um ID técnico começando por `SEM-NÓ-` evita colisões. Esse ID identifica a linha no processamento e **não é um número de nó informado pela APR**. Se nem o título for reconhecido, o trecho de análise é usado como apoio, quando existir. Na comparação, correspondências com nó ausente são marcadas **REVISAR**. Confira os títulos e os pares antes de utilizar os resultados.
 
+## Nós fora de ordem ou sem numeração no HAZOP
+
+O filtro HAZOP lê o número e o título de cada seção, inclusive números como `1.9`, `1.10` e `8.5`, sem presumir que os nós estejam em ordem no PDF. O Excel de cenários IV/V é ordenado numericamente por nó e depois por cenário. Se uma seção tiver somente um título, a coluna **Nó** permanece vazia, o título é preservado em **Sistema** e a linha recebe um ID técnico `SEM-NÓ-` para evitar colisões. Essas seções aparecem depois dos nós numerados. Confira o título e os dados extraídos antes de usar a planilha.
+
 ## O que o site entrega
 
 - Um Excel com a comparação entre as duas versões da APR e os candidatos a BowTie.
