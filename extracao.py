@@ -243,6 +243,20 @@ def _cabecalho_apr(texto):
     return None, ""
 
 
+
+def _paginas(pdf):
+    """Percorre as páginas liberando a memória de cada uma depois de lida.
+
+    Sem isso o pdfplumber guarda o layout de todas as páginas até o fim e um
+    relatório grande (ex.: HAZOP de 438 páginas) passa de 1,7 GB, acima do
+    limite do Streamlit Community Cloud.
+    """
+    for numero, pagina in enumerate(pdf.pages, start=1):
+        try:
+            yield numero, pagina
+        finally:
+            pagina.close()
+
 def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
     if isinstance(arquivo, bytes):
         arquivo = io.BytesIO(arquivo)
@@ -260,7 +274,7 @@ def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
     with pdfplumber.open(arquivo) as pdf:
         total_paginas = len(pdf.pages)
 
-        for numero_pagina, pagina in enumerate(pdf.pages, start=1):
+        for numero_pagina, pagina in _paginas(pdf):
             texto_pagina = pagina.extract_text() or ""
 
             novo_no, novo_titulo = _cabecalho_apr(texto_pagina)
