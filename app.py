@@ -23,7 +23,7 @@ from hazop import extrair_hazop, severidade_iv_v
 from analise_export import excel_hazop, excel_matriz_apr
 from bowtie_integrado import (
     agrupar_eventos_topo, assemble, empty_elements_template, excel_matriz_bt, ler_planilha_relacoes, nome_evento_topo, parse_catalogo, parse_elements,
-    planilha_relacoes,
+    ler_sap, planilha_relacoes,
 )
 
 
@@ -110,6 +110,8 @@ if area == "BowTies APR + HAZOP":
         pdf_hazop = st.file_uploader("HAZOP atual (PDF)", type=["pdf"], key=f"bt_hazop_pdf_{generation}")
     with col_itens:
         lista_itens = st.file_uploader("Lista de elementos dos P&IDs (XLSX)", type=["xlsx"], key=f"bt_elementos_excel_{generation}")
+    lista_sap = st.file_uploader("Lista SAP da unidade (XLSX, opcional): preenche DESCRIPTION e FLOC pela TAG", type=["xlsx"], key=f"bt_sap_{generation}",
+        help="A mesma planilha usada no PROCV dos BowTies (aba com o código da unidade, ex.: UTE-CBT; colunas TAG, FLOC e DESCRIPTION, ou A = TAG, B = FLOC, C = DESCRIPTION).")
     pdf_apr_bytes = pdf_apr.getvalue() if pdf_apr else None
     pdf_hazop_bytes = pdf_hazop.getvalue() if pdf_hazop else None
     lista_bytes = lista_itens.getvalue() if lista_itens else None
@@ -210,11 +212,12 @@ if area == "BowTies APR + HAZOP":
                 data=excel_matriz_bt(candidatos_apr, candidatos_hazop, links, grupos, nome_projeto or "PROJETO", rel_apr, rel_hazop),
                 file_name=f"MATRIZ_BT_{(nome_projeto or 'PROJETO').strip().replace(' ', '_')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-            current_sig = hashlib.sha256((signature + hashlib.sha256(lista_bytes or b"").hexdigest() + json.dumps(links,sort_keys=True) + json.dumps(grupos,sort_keys=True) + nome_projeto).encode()).hexdigest()
+            current_sig = hashlib.sha256((signature + hashlib.sha256(lista_bytes or b"").hexdigest() + hashlib.sha256(lista_sap.getvalue() if lista_sap is not None else b"").hexdigest() + json.dumps(links,sort_keys=True) + json.dumps(grupos,sort_keys=True) + nome_projeto).encode()).hexdigest()
             if lista_bytes is not None:
                 try:
                     elements, problems = parse_elements(lista_bytes)
                     catalogo = parse_catalogo(lista_bytes)
+                    sap = ler_sap(lista_sap.getvalue(), nome_projeto or "") if lista_sap is not None else None
                 except Exception as erro:
                     st.error("A lista de elementos não pôde ser lida.")
                     st.code(str(erro))
@@ -227,7 +230,7 @@ if area == "BowTies APR + HAZOP":
                 if st.button("Gerar matriz e BowTies em Excel e PDF", type="primary"):
                     try:
                         with st.spinner("Preparando os BowTies e registrando as pendências..."):
-                            pack, issues, _ = assemble(candidatos_apr,candidatos_hazop,links,elements,nome_projeto or "PROJETO",catalogo,grupos,rel_apr,rel_hazop)
+                            pack, issues, _ = assemble(candidatos_apr,candidatos_hazop,links,elements,nome_projeto or "PROJETO",catalogo,grupos,rel_apr,rel_hazop,sap)
                         st.session_state["bt_output"] = pack
                         st.session_state["bt_issues"] = problems + issues
                         st.session_state["bt_output_signature"] = current_sig

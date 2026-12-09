@@ -45,7 +45,7 @@ def test_codigos_do_hazop_seguem_a_numeracao_da_apr():
         ("HAZOP", "7.4", "", "C1", "Consequência", "Explosão na fornalha"),
     ]})
     catalogo = parse_catalogo(dados)
-    ameacas, consequencias, mapa = _montar_codigos([{"ID": "N7.4"}], [{"ID": "N7.4"}], catalogo)
+    ameacas, consequencias, mapa, _ = _montar_codigos([{"ID": "N7.4"}], [{"ID": "N7.4"}], catalogo)
     assert [c for c, _ in ameacas] == ["A1", "A2"]
     assert [c for c, _ in consequencias] == ["C1"]
     elemento = {"CENARIO_APR": "", "CENARIO_HAZOP": "N7.4", "TC_LIST": "A1, C1", "AMEACA_OU_CONSEQUENCIA": "A1 Passagem; C1 Explosão"}
@@ -81,3 +81,9 @@ def test_planilha_de_relacoes_ida_e_volta():
     links, grupos, avisos = ler_planilha_relacoes(dados, ["N1.2", "N1.3"], ["N1.1", "N1.5"])
     assert links == {"N1.1": ["N1.2", "N1.3"], "N1.5": []}
     assert grupos == {"N1.2": 1, "N1.3": 1} and not avisos
+
+
+def test_lista_sap_sem_cabecalho_segue_o_procv_da_equipe():
+    from bowtie_integrado import ler_sap
+    dados = _xlsx({"UTE-CBT": [("PSV-G015A", "EREGAL.SIRE.FGNT01.VALV01.0013", "PSV DO FILTRO FT-100")]})
+    assert ler_sap(dados, "UTE-CBT") == {"PSV-G015A": ("PSV DO FILTRO FT-100", "EREGAL.SIRE.FGNT01.VALV01.0013")}

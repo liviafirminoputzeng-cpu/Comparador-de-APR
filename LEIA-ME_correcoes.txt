@@ -41,11 +41,20 @@ Testes automáticos das regras novas (arquivo novo, vai dentro da pasta tests).
 RESULTADO DO TESTE COM A UTE-CBT
 Os 318 elementos da lista entraram nos BowTies, nenhum código do TC_LIST ficou sem linha correspondente na aba BT, e os 16 BowTies da APR mais 1 do HAZOP foram gerados com os nomes no padrão do contrato, junto com a MATRIZ_BT_UTE-CBT.xlsx. O arquivo BowTies_UTE-CBT_teste.zip enviado junto é a saída do site corrigido.
 
+BOWTIES NO MODELO ATUAL DA EQUIPE
+assets/modelo_bowtie_integrado.xlsm foi substituído pelo BowTie da equipe (Evento topo #01_BT-UTE-CBT-001), limpo dos dados do caso, com as macros mantidas e sem vínculo externo. Cada BowTie gerado tem só as abas BT, B1 a B10 e BT - Todos, como o arquivo entregue ao cliente, e nenhuma aba com colunas ou linhas congeladas.
+Aba BT: CASO com os cenários da APR e do HAZOP e o relatório de cada um; ameaças (A) e consequências (C) com os códigos da aba TC_CENARIOS da lista; evento topo mesclado no tamanho certo; bloco V:AJ com SITE_CODE, ID, HAZARD, TOP EVENT, uma linha THREAT por ameaça e uma CONSEQUENCE por consequência.
+Pintura das barreiras: sai do TC_LIST de cada elemento. Um elemento da B5 com "A1, A4" pinta a coluna B5 nas linhas A1 e A4, tanto no desenho (D:N) quanto no bloco V:AJ. B1 a B5 só pintam ameaças e B6 a B10 só pintam consequências; código fora disso vira pendência com a célula exata.
+SITE_CODE e ID: código da unidade (UTE-CBT) e número do BowTie (1, 2, 3...), em V4 e W4. As abas B1 a B10 puxam de =BT!$V$4 e =BT!$W$4, como no arquivo da equipe.
+Abas B1 a B10: TAG, DESCRIPTION, FLOC, TC_LIST e, se a lista trouxer, SYSTEM, INSTRUMENT, ALARM, OBSERVACOES e REFERENCIAS. O mesmo TAG na mesma barreira vindo da APR e do HAZOP vira uma linha só, com os códigos somados. Abas sem elemento ficam ocultas, como no arquivo da equipe.
+Lista SAP da unidade (campo novo, opcional): com ela o site preenche DESCRIPTION e FLOC pela TAG, como o PROCV da equipe faz. Aceita a aba com o código da unidade, com cabeçalho TAG, FLOC e DESCRIPTION ou sem cabeçalho (A = TAG, B = FLOC, C = DESCRIPTION). TAG não encontrada vira pendência com a célula exata.
+Pendencias_BowTies.xlsx: cada pendência indica o BowTie, a aba e a célula a corrigir.
+
 COMO SUBIR NO GITHUB PELO NAVEGADOR
 1. Abra https://github.com/liviafirminoputzeng-cpu/Comparador-de-APR e entre na sua conta.
 2. Clique em "Add file" e depois em "Upload files".
 3. Arraste para a página os arquivos extracao.py, hazop.py, bowtie_integrado.py e app.py deste pacote. O GitHub substitui os arquivos de mesmo nome.
-3a. Entre na pasta assets do repositório, clique em "Add file" e "Upload files", envie modelo_matriz_bt.xlsx e faça o commit. Sem esse arquivo a matriz não é gerada.
+3a. Entre na pasta assets do repositório, clique em "Add file" e "Upload files", envie modelo_matriz_bt.xlsx e modelo_bowtie_integrado.xlsm e faça o commit. O modelo_bowtie_integrado.xlsm substitui o antigo; sem ele os BowTies saem no modelo velho.
 4. Desça até "Commit changes", escreva uma descrição curta (por exemplo "Correção da leitura de APR/HAZOP e da geração de BowTies") e clique em "Commit changes".
 5. Para o teste, entre na pasta tests do repositório, clique de novo em "Add file" e "Upload files", envie test_bowtie_integrado.py e faça o commit.
 6. O Streamlit Cloud atualiza o site sozinho em alguns minutos. Se não atualizar, abra o painel do app em share.streamlit.io e use "Reboot app".
