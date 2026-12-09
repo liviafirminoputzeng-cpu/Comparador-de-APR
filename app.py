@@ -21,6 +21,9 @@ from extracao import extrair_cenarios_pdf
 from exportacao import gerar_excel, nome_arquivo_excel
 from hazop import extrair_hazop, severidade_iv_v
 from analise_export import excel_hazop, excel_matriz_apr
+from bowtie_integrado import (
+    assemble, empty_elements_template, export_matrix, matrix_rows, parse_elements,
+)
 
 
 st.set_page_config(
@@ -74,8 +77,8 @@ st.markdown(
     </style>
     <div class="putz-hero">
       <span class="putz-eyebrow">PUTZ TECNOLOGIA</span>
-      <h1>Comparador de revisões de APR</h1>
-      <p>Compare APRs, filtre cenários HAZOP IV/V e prepare a matriz APR.</p>
+      <h1>Estudos de riscos e BowTies</h1>
+      <p>Compare APRs, filtre cenários IV/V e prepare BowTies a partir da APR, HAZOP e elementos dos P&IDs.</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -83,10 +86,114 @@ st.markdown(
 
 area = st.radio(
     "Escolha uma função",
-    ["Comparador de APR", "HAZOP IV/V", "Matriz APR IV/V"],
+    ["Comparador de APR", "HAZOP IV/V", "Matriz APR IV/V", "BowTies APR + HAZOP"],
     horizontal=True,
     key="area_site",
 )
+
+if area == "BowTies APR + HAZOP":
+    st.subheader("Criar BowTies a partir de APR, HAZOP e lista de elementos")
+    st.info("A matriz exige a indicação dos vínculos APR–HAZOP. A lista precisa indicar o cenário e a barreira B1–B10 de cada elemento. Relações não comprovadas ficam pendentes de revisão.")
+    nome_projeto = st.text_input("Identificação do projeto", placeholder="UTE-TCE")
+    col_apr, col_hazop, col_itens = st.columns(3)
+    with col_apr:
+        pdf_apr = st.file_uploader("APR atual (PDF)", type=["pdf"], key="bt_apr_pdf")
+    with col_hazop:
+        pdf_hazop = st.file_uploader("HAZOP atual (PDF)", type=["pdf"], key="bt_hazop_pdf")
+    with col_itens:
+        lista_itens = st.file_uploader("Lista de elementos dos P&IDs (XLSX)", type=["xlsx"], key="bt_elementos_excel")
+    st.download_button("Baixar modelo vazio da lista de elementos", data=empty_elements_template(),
+                       file_name="Modelo_lista_elementos_BowTie.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    st.caption("Colunas da lista: CENARIO_APR, CENARIO_HAZOP, BARREIRA, SITE CODE, ID, TAG, DESCRIPTION, FLOC; TC_LIST e AMEACA_OU_CONSEQUENCIA são opcionais. Use os IDs exibidos abaixo; um elemento pode indicar APR, HAZOP ou ambos, mas a correlação precisa constar na matriz.")
+    if pdf_apr and pdf_hazop:
+        if hashlib.sha256(pdf_apr.getvalue()).digest() == hashlib.sha256(pdf_hazop.getvalue()).digest():
+            st.error("Documento repetido. Por favor, verifique os documentos.")
+            st.stop()
+        signature = hashlib.sha256(pdf_apr.getvalue() + pdf_hazop.getvalue()).hexdigest()
+        if st.session_state.get("bt_source_signature") != signature:
+            for name in ("bt_apr", "bt_hazop", "bt_links", "bt_output", "bt_issues", "bt_matrix"):
+                st.session_state.pop(name, None)
+            try:
+                with st.spinner("Lendo todas as páginas da APR e do HAZOP..."):
+                    apr_data = extrair_cenarios_pdf(pdf_apr.getvalue())
+                    hazop_data = extrair_hazop(pdf_hazop.getvalue())
+                st.session_state["bt_apr"] = [dict(c, **{"Relatório": apr_data.get("relatorio", "")}) for c in apr_data["cenarios"] if severidade_iv_v(c)]
+                st.session_state["bt_hazop"] = hazop_data["filtrados"]
+                st.session_state["bt_source_signature"] = signature
+            except Exception as erro:
+                st.error("Não foi possível ler os estudos. Confira os PDFs e a mensagem abaixo.")
+                st.code(str(erro))
+        if st.session_state.get("bt_source_signature") == signature:
+            candidatos_apr = st.session_state["bt_apr"]
+            candidatos_hazop = st.session_state["bt_hazop"]
+            st.write(f"**{len(candidatos_apr)}** cenários APR IV/V e **{len(candidatos_hazop)}** cenários HAZOP IV/V encontrados.")
+            if not candidatos_apr and not candidatos_hazop:
+                st.warning("Nenhum cenário IV/V foi encontrado. Confira o PDF e a severidade no estudo.")
+                st.stop()
+            with st.expander("Conferir os cenários e copiar os IDs para a lista de elementos", expanded=True):
+                st.dataframe(pd.DataFrame([
+                    {"Origem": origem, "ID": c["ID"], "Nó": c.get("Nó"), "Sistema": c.get("Sistema"),
+                     "Cenário": c.get("Cenário"), "Perigo/Desvio": c.get("Perigo", c.get("Desvio", "")),
+                     "Efeito/Consequência": c.get("Possíveis efeitos", c.get("Consequência", "")),
+                     "Página": c.get("Página PDF")}
+                    for origem, conjunto in (("APR", candidatos_apr), ("HAZOP", candidatos_hazop)) for c in conjunto
+                ]), use_container_width=True, hide_index=True)
+            st.markdown("#### Matriz de correlação")
+            st.caption("Associe o cenário HAZOP à APR quando a consequência do HAZOP conduzir ao evento topo da APR. Um HAZOP pode se relacionar a mais de uma APR. Se a ligação não estiver comprovada, deixe sem vínculo.")
+            ids_apr = {c["ID"]: c for c in candidatos_apr}
+            links = {}
+            for h in candidatos_hazop:
+                with st.expander(f"HAZOP {h['ID']} — {h.get('Desvio','')}"):
+                    st.write(f"**Consequência HAZOP:** {h.get('Consequência') or '(sem informação)'}")
+                    chosen = st.multiselect("Evento(s) topo da APR relacionados", list(ids_apr),
+                        format_func=lambda id_: f"{id_} | {ids_apr[id_].get('Sistema','')} | {ids_apr[id_].get('Perigo','')}",
+                        key=f"bt_link_{signature[:8]}_{h['ID']}")
+                    links[h["ID"]] = chosen
+            st.session_state["bt_links"] = links
+            matrix = matrix_rows(candidatos_apr, candidatos_hazop, links)
+            st.download_button("Baixar matriz APR–HAZOP (.xlsx)", data=export_matrix(matrix),
+                file_name="Matriz_APR_HAZOP.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            if lista_itens is not None:
+                try:
+                    elements, problems = parse_elements(lista_itens.getvalue())
+                except Exception as erro:
+                    st.error("A lista de elementos não pôde ser lida.")
+                    st.code(str(erro))
+                    st.stop()
+                st.write(f"**{len(elements)}** elementos com campos obrigatórios preenchidos.")
+                if problems:
+                    st.warning(f"{len(problems)} linha(s) da lista precisam de correção. Elas não serão associadas aos BowTies.")
+                    with st.expander("Ver pendências da lista"):
+                        for problem in problems:st.write(problem)
+                current_sig = hashlib.sha256((signature + hashlib.sha256(lista_itens.getvalue()).hexdigest() + json.dumps(links,sort_keys=True) + nome_projeto).encode()).hexdigest()
+                if st.button("Gerar matriz e BowTies em Excel e PDF", type="primary"):
+                    try:
+                        with st.spinner("Preparando os BowTies e registrando as pendências..."):
+                            pack, issues, _ = assemble(candidatos_apr,candidatos_hazop,links,elements,nome_projeto or "PROJETO",)
+                        st.session_state["bt_output"] = pack
+                        st.session_state["bt_issues"] = problems + issues
+                        st.session_state["bt_output_signature"] = current_sig
+                    except Exception as erro:
+                        st.error("Não foi possível gerar os arquivos. Confira os dados informados.")
+                        st.code(str(erro))
+                if st.session_state.get("bt_output_signature") == current_sig:
+                    st.download_button("Baixar todos os BowTies e a matriz (ZIP)", data=st.session_state["bt_output"],
+                        file_name="BowTies_APR_HAZOP.zip", mime="application/zip", type="primary")
+                    with zipfile.ZipFile(io.BytesIO(st.session_state["bt_output"])) as archive:
+                        options = [x for x in archive.namelist() if x.startswith("BowTies/") and x.endswith(".xlsm")]
+                        if options:
+                            selected=st.selectbox("Baixar um BowTie individual",options)
+                            c1,c2=st.columns(2)
+                            with c1:st.download_button("Baixar Excel (.xlsm)",data=archive.read(selected),
+                                file_name=Path(selected).name,mime="application/vnd.ms-excel.sheet.macroEnabled.12")
+                            with c2:st.download_button("Baixar PDF",data=archive.read(selected[:-5]+".pdf"),
+                                file_name=Path(selected[:-5]+".pdf").name,mime="application/pdf")
+                    if st.session_state["bt_issues"]:
+                        st.warning(f"{len(st.session_state['bt_issues'])} pendência(s) para conferência técnica.")
+                        with st.expander("Ver pendências"):
+                            for issue in st.session_state["bt_issues"]:st.write(issue)
+    st.stop()
 
 if area == "HAZOP IV/V":
     st.subheader("Filtrar cenários de severidade IV ou V no HAZOP")

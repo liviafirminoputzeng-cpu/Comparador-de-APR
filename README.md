@@ -1,10 +1,22 @@
 # Comparador de APR, HAZOP IV/V e matriz APR
 
-O site tem três funções independentes no topo:
+O site tem quatro funções independentes no topo:
 
 - **Comparador de APR:** comparação de duas revisões, candidatos a BowTie e geração dos BowTies existentes.
 - **HAZOP IV/V:** recebe um PDF HAZOP, seleciona cenários com severidade IV ou V em S, P, M ou I e entrega uma planilha `.xlsx`.
 - **Matriz APR IV/V:** recebe somente a APR atualizada, seleciona cenários IV/V e preenche o bloco APR do modelo `assets/modelo_matriz_apr_hazop.xlsx`. O bloco HAZOP e o número do BowTie ficam vazios para preenchimento posterior.
+- **BowTies APR + HAZOP:** recebe a APR e o HAZOP atuais em PDF e a lista de elementos dos P&IDs em XLSX, produz a matriz de correlação e um rascunho de BowTie por cenário APR IV/V ou HAZOP IV/V não correlacionado, em XLSM e PDF. O pacote ZIP traz todos os arquivos; os BowTies também podem ser baixados um por vez.
+
+## Criar BowTies a partir dos dois estudos
+
+1. Selecione **BowTies APR + HAZOP** e envie a APR e o HAZOP atuais. Confira a tabela com os cenários IV/V e seus IDs. O filtro considera S, P, M ou I.
+2. Expanda cada cenário HAZOP e indique o(s) evento(s) topo da APR que têm ligação demonstrável com sua consequência. Um HAZOP pode ter mais de um vínculo. Se houver dúvida, deixe sem vínculo. A matriz separa os não correlacionados para revisão.
+3. Baixe o **modelo vazio da lista de elementos**. Preencha uma linha por elemento com `CENARIO_APR`, `CENARIO_HAZOP`, `BARREIRA`, `SITE CODE`, `ID`, `TAG`, `DESCRIPTION`, `FLOC` e, quando disponíveis, `TC_LIST` e `AMEACA_OU_CONSEQUENCIA`. Pelo menos um dos dois IDs de cenário deve ser preenchido. A barreira deve ser indicada explicitamente como B1 a B10. O site não deduz a barreira apenas da TAG. Os elementos sem campo obrigatório ou com ID de cenário inexistente ficam em pendências.
+4. Envie a lista preenchida e clique em **Gerar matriz e BowTies em Excel e PDF**. Baixe o ZIP com todos, ou escolha um BowTie e baixe seu XLSM ou PDF separadamente.
+
+Os novos XLSM partem de `assets/modelo_bowtie_integrado.xlsm`, uma cópia sem os textos, elementos, dados SAP e links externos do exemplo fornecido. Conserva as abas **BT**, **B1–B10**, **SAP**, **Def**, **DATA** e **BT - Todos**, bem como sua formatação estrutural e o projeto VBA. A aba BT recebe o evento topo da APR, as causas da APR e do HAZOP como possíveis ameaças, e os efeitos da APR como possíveis consequências. Cada aba B1–B10 recebe somente as linhas destinadas a ela na lista enviada; SITE CODE e ID vinculam-se a `BT!$V$5` e `BT!$W$5`. As demais abas mantêm estrutura e ficam sem dados do exemplo; DEF/DATA não são automaticamente homologadas. O PDF é uma representação legível do diagrama e das barreiras, não uma impressão pixel a pixel das 15 abas do Excel.
+
+Um HAZOP IV/V sem ligação APR gera rascunho com evento topo e consequências APR vazios, identificado como **pendente de validação**. A classificação, a independência, o encadeamento e a efetividade das barreiras precisam de conferência técnica à luz do **Anexo B – Guia Bow Tie rev. 7** e do **Anexo 1D – Instrução Técnica para Validação de Bow Ties rev. 4**. O site não usa os textos da planilha de exemplo para preencher projetos novos.
 
 As áreas de acompanhamento e planilha de carga não integram esta versão.
 
