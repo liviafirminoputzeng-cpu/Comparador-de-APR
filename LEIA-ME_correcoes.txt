@@ -57,6 +57,9 @@ A "locais SAP VLA" (colunas Loc.instalação e Descrição, com a TAG no início
 TEXTO DO EVENTO TOPO
 A aba EVENTOS_TOPO da planilha de relações tem a coluna opcional TEXTO_DO_EVENTO_TOPO, que fixa o texto da célula I6. Em branco, o site junta os perigos da APR do grupo (mesmo texto-base com os trechos entre parênteses ou colchetes reunidos). O ID em W4 é sempre o número do evento topo.
 
+TRAVA CONTRA PLANILHA DE RELAÇÕES DE OUTRO ESTUDO
+Ao receber a planilha de relações, o site compara os cenários e os perigos da aba CENARIOS com os cenários IV/V lidos nos PDFs. Se a planilha for de outra unidade ou de outra revisão, ela não é aplicada e aparece uma mensagem vermelha explicando o motivo (antes ela era aplicada sem relação nenhuma, e a matriz saía sem células pintadas).
+
 CENÁRIOS SEM BOWTIE E BOWTIE SÓ DE HAZOP
 Na aba EVENTOS_TOPO da planilha de relações entram os cenários IV/V da APR e do HAZOP. EVENTO_TOPO_N = 0 deixa o cenário sem BowTie (fica registrado nas pendências e fora da matriz). Cenários do HAZOP sem relação com a APR que recebem o mesmo número formam um único BowTie só de HAZOP (ex.: HAZOP 2.6.7, 2.6.8 e 2.6.9 da UTE-VLA no #07). HAZOP ligado a uma APR segue o BowTie dessa APR. Na tela, a tabela de eventos topo também aceita 0.
 

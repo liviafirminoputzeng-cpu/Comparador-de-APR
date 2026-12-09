@@ -115,3 +115,17 @@ def test_matriz_sem_celulas_mescladas_na_linha_do_evento_topo():
     ws = load_workbook(BytesIO(dados)).worksheets[2]
     assert not [r for r in ws.merged_cells.ranges if r.min_row == 9 and r.min_col >= 9]
     assert ws["I9"].value == ws["J9"].value == "Evento Topo #01_BT-UTE-VLA-001"
+
+
+def test_planilha_de_relacoes_de_outro_estudo_e_bloqueada():
+    import pytest
+    from bowtie_integrado import PlanilhaDeOutroEstudo, ler_planilha_relacoes, planilha_relacoes
+    aprs = [{"ID": "N1.2", "Nó": 1, "Perigo": "Grande vazamento de gás natural"}]
+    hazops = [{"ID": "N1.1.2", "Nó": "1.1", "Desvio": "PRESSÃO MAIOR"}]
+    dados = planilha_relacoes(aprs, hazops, {"N1.1.2": ["N1.2"]}, None, "UTE-VLA")
+    with pytest.raises(PlanilhaDeOutroEstudo):
+        ler_planilha_relacoes(dados, ["N1.2"], ["N1.1"], [{"ID": "N1.2", "Perigo": "Grande vazamento de gás natural"}])
+    with pytest.raises(PlanilhaDeOutroEstudo):
+        ler_planilha_relacoes(dados, ["N1.2"], ["N1.1.2"], [{"ID": "N1.2", "Perigo": "Liberação de ácido sulfúrico"}])
+    links, _, _ = ler_planilha_relacoes(dados, ["N1.2"], ["N1.1.2"], aprs)
+    assert links == {"N1.1.2": ["N1.2"]}

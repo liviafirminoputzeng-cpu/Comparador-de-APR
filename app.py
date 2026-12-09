@@ -23,7 +23,7 @@ from hazop import extrair_hazop, severidade_iv_v
 from analise_export import excel_hazop, excel_matriz_apr
 from bowtie_integrado import (
     agrupar_eventos_topo, assemble, empty_elements_template, excel_matriz_bt, ler_planilha_relacoes, nome_evento_topo, parse_catalogo, parse_elements,
-    ler_sap, planilha_relacoes,
+    PlanilhaDeOutroEstudo, ler_sap, planilha_relacoes,
 )
 
 
@@ -168,7 +168,10 @@ if area == "BowTies APR + HAZOP":
             if arquivo_rel is not None:
                 rel_sig = hashlib.sha256(arquivo_rel.getvalue()).hexdigest()
                 try:
-                    rel_links, rel_grupos, avisos_rel = ler_planilha_relacoes(arquivo_rel.getvalue(), list(ids_apr), [h["ID"] for h in candidatos_hazop])
+                    rel_links, rel_grupos, avisos_rel = ler_planilha_relacoes(arquivo_rel.getvalue(), list(ids_apr), [h["ID"] for h in candidatos_hazop], candidatos_apr)
+                except PlanilhaDeOutroEstudo as erro:
+                    st.error(f"Planilha de relações não aplicada. {erro}")
+                    rel_links, avisos_rel, rel_sig = None, [], ""
                 except Exception as erro:
                     st.error("Não foi possível ler a planilha de relações. Confira se as abas e os cabeçalhos são os da planilha baixada.")
                     st.code(str(erro))

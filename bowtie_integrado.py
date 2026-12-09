@@ -677,17 +677,64 @@ def _celula_cenario(valor):
     return normalizar_cenario(valor)
 
 
-def ler_planilha_relacoes(data, apr_ids, hazop_ids):
+class PlanilhaDeOutroEstudo(ValueError):
+    """A planilha de relações não corresponde à APR/HAZOP enviada."""
+
+
+def _conferir_origem(wb, apr_ids, hazop_ids, apr_candidates):
+    """Bloqueia planilha de relações montada para outra APR/HAZOP.
+
+    Compara os cenários da aba CENARIOS (e, quando houver, o perigo de cada cenário APR)
+    com os cenários IV/V lidos nos PDFs. Sem essa trava, uma planilha de outra unidade
+    seria aplicada em silêncio: nenhuma relação casaria e a matriz sairia sem vínculos,
+    ou cenários de mesmo número seriam agrupados no evento topo errado.
+    """
+    if "CENARIOS" not in wb.sheetnames:
+        return
+    ws = wb["CENARIOS"]
+    ids_a, ids_h, perigos = set(), set(), {}
+    for linha in ws.iter_rows(min_row=2, values_only=True):
+        if linha and linha[0]:
+            a = _celula_cenario(linha[0]); ids_a.add(a)
+            if len(linha) > 3 and linha[3]:
+                perigos[a] = str(linha[3])
+        if linha and len(linha) > 6 and linha[6]:
+            ids_h.add(_celula_cenario(linha[6]))
+    if not ids_a and not ids_h:
+        return
+    comuns = (ids_a & apr_ids) | (ids_h & hazop_ids)
+    total = len(ids_a | ids_h)
+    perigo_pdf = {c["ID"]: c.get("Perigo", "") for c in (apr_candidates or [])}
+    diferentes = [a for a in ids_a & apr_ids if a in perigos and a in perigo_pdf and not _parecido(perigos[a], perigo_pdf[a], 0.8)]
+    projeto = ""
+    if "INSTRUCOES" in wb.sheetnames:
+        projeto = str(wb["INSTRUCOES"]["B2"].value or "").strip()
+    origem = f" (planilha do projeto {projeto})" if projeto else ""
+    if not comuns or len(comuns) <= 0.5 * total:
+        raise PlanilhaDeOutroEstudo(
+            f"A planilha de relações{origem} não corresponde à APR/HAZOP enviada: só {len(comuns)} de {total} cenários dela existem entre os "
+            f"cenários IV/V lidos nos PDFs. Baixe a planilha de relações deste estudo pelo botão acima ou confira se os PDFs são da unidade certa.")
+    if diferentes and len(diferentes) >= max(1, 0.3 * len(ids_a & apr_ids)):
+        raise PlanilhaDeOutroEstudo(
+            f"A planilha de relações{origem} tem cenários com o mesmo número, mas com perigo diferente do PDF da APR "
+            f"({', '.join(sorted(diferentes)[:6])}). Ela parece ser de outra unidade ou de outra revisão da APR.")
+
+
+def ler_planilha_relacoes(data, apr_ids, hazop_ids, apr_candidates=None):
     """Lê a planilha de relações (abas RELACOES e EVENTOS_TOPO).
 
     Também aceita a matriz no formato da equipe e planilhas com colunas APR/HAZOP.
-    Devolve (links, grupos ou None, avisos).
+    Devolve (links, grupos ou None, avisos). Levanta PlanilhaDeOutroEstudo quando a
+    planilha foi montada para outra APR/HAZOP.
     """
     apr_ids, hazop_ids = set(apr_ids), set(hazop_ids)
     wb = load_workbook(BytesIO(data), data_only=True)
     if "RELACOES" not in wb.sheetnames:
         links, avisos = ler_correlacoes(data, apr_ids, hazop_ids)
+        if not any(links.values()):
+            raise PlanilhaDeOutroEstudo("Nenhuma relação da planilha casou com os cenários IV/V lidos nos PDFs; confira se a planilha é deste estudo.")
         return links, None, avisos
+    _conferir_origem(wb, apr_ids, hazop_ids, apr_candidates)
     links, avisos, fora = {h: [] for h in hazop_ids}, [], []
     ws = wb["RELACOES"]
     cab = [re.sub(r"[^A-Z]", "", _key(v)) for v in next(ws.iter_rows(min_row=1, max_row=1, values_only=True))]
