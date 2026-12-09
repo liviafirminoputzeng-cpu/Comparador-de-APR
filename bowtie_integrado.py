@@ -130,7 +130,7 @@ def parse_elements(data):
     if pendentes["SITE CODE"] or pendentes["ID"]:
         issues.append("SITE CODE e ID em branco na lista: o site usa o código da unidade e o número de cada BowTie (células V4 e W4 da aba BT).")
     if pendentes["FLOC"]:
-        issues.append(f"{pendentes['FLOC']} elemento(s) sem FLOC na lista: envie a lista SAP da unidade para preencher pela TAG; sem ela, a coluna I das abas B1 a B10 fica em branco.")
+        issues.append(f"{pendentes['FLOC']} elemento(s) sem FLOC na lista. Linhas (DESCRIPTION = LINHA) e procedimentos (PE-, SM) ficam sem FLOC, como no padrão da equipe; para os demais, envie a lista SAP da unidade.")
     return rows, issues
 
 
@@ -273,9 +273,13 @@ def nome_evento_topo(numero, project):
 
 
 def _eventos(apr_candidates, grupos):
+    """Agrupa os cenários APR pelo nº do evento topo; nº 0 = cenário sem BowTie."""
     eventos = {}
     for a in apr_candidates:
-        eventos.setdefault(int(grupos.get(a["ID"]) or 0), []).append(a)
+        n = grupos.get(a["ID"])
+        n = 0 if n is None else int(n)
+        if n > 0:
+            eventos.setdefault(n, []).append(a)
     return dict(sorted(eventos.items()))
 
 
@@ -582,11 +586,11 @@ def planilha_relacoes(apr_candidates, hazop_candidates, links=None, grupos=None,
         ("", None),
         ("Como preencher", None),
         ("1", "Aba RELACOES: em cada linha, escolha o CENARIO_HAZOP e o CENARIO_APR ligados (células amarelas). Um HAZOP ligado a duas APR ocupa duas linhas. HAZOP sem ligação: deixe CENARIO_APR em branco."),
-        ("2", "Aba EVENTOS_TOPO: informe o nº do evento topo de cada cenário da APR (célula amarela). Cenários com o mesmo número formam um único BowTie."),
-        ("3", "As colunas brancas (desvio, causa, perigo, nome do BowTie) são fórmulas de conferência e se preenchem sozinhas."),
+        ("2", "Aba EVENTOS_TOPO: informe o nº do evento topo (célula amarela). Cenários com o mesmo número formam um único BowTie; 0 = cenário sem BowTie. Para o HAZOP, o número só vale quando ele não está ligado a nenhuma APR (BowTie só de HAZOP); HAZOP ligado segue o BowTie da APR."),
+        ("3", "As colunas brancas (desvio, causa, perigo, nome do BowTie) são fórmulas de conferência e se preenchem sozinhas. TEXTO_DO_EVENTO_TOPO é opcional: preencha em uma linha do grupo para fixar o texto da célula I6 da aba BT; em branco, o site monta pelo perigo da APR."),
         ("4", "Envie esta planilha no site, no campo 'Planilha de relações'. A matriz e os BowTies passam a usar estas relações."),
         ("", None),
-        ("Exemplo", "RELACOES: CENARIO_HAZOP = N1.1 e CENARIO_APR = N1.2. EVENTOS_TOPO: N1.2 = 1 e N1.3 = 1 formam o Evento Topo #01."),
+        ("Exemplo", "RELACOES: CENARIO_HAZOP = N1.1 e CENARIO_APR = N1.2. EVENTOS_TOPO: N1.2 = 1 e N1.3 = 1 formam o Evento Topo #01; N9.2 = 0 fica sem BowTie; HAZOP N2.6.7 e N2.6.8 = 7 formam um BowTie só de HAZOP."),
     ]
     for linha in texto:
         ins.append(list(linha))
@@ -639,16 +643,35 @@ def planilha_relacoes(apr_candidates, hazop_candidates, links=None, grupos=None,
     rel["D1"].comment = Comment("Cenário da APR ligado ao desvio do HAZOP. Em branco = sem ligação.", "Site")
 
     eve = wb.create_sheet("EVENTOS_TOPO", 2)
-    cabecalho(eve, ["CENARIO_APR", "PERIGO_APR", "EVENTO_TOPO_N", "NOME_DO_BOWTIE"], [16, 50, 16, 40])
-    for r, a in enumerate(apr_candidates, 2):
-        eve[f"A{r}"] = a["ID"]; eve[f"C{r}"] = int(grupos.get(a["ID"]) or 0) or None
-        eve[f"B{r}"] = f'=IFERROR(INDEX(CENARIOS!$D:$D,MATCH($A{r},CENARIOS!$A:$A,0)),"")'
-        eve[f"D{r}"] = f'=IF($C{r}="","","Evento Topo #"&TEXT($C{r},"00")&"_BT-"&INSTRUCOES!$B$2&"-"&TEXT($C{r},"000"))'
-        eve[f"A{r}"].number_format = "@"; eve[f"C{r}"].fill = amarelo; eve[f"C{r}"].number_format = "0"
-        for col in "ABCD":
+    cabecalho(eve, ["CENARIO", "FONTE", "PERIGO_OU_DESVIO", "EVENTO_TOPO_N", "NOME_DO_BOWTIE", "TEXTO_DO_EVENTO_TOPO (opcional)"], [14, 9, 50, 16, 46, 60])
+    textos_usados = set()
+    proximo = max([int(v) for k, v in grupos.items() if not str(k).startswith("#") and v] or [0])
+    linhas_ev = [(a["ID"], "APR", int(grupos.get(a["ID"]) or 0)) for a in apr_candidates]
+    for h in hazop_candidates:
+        if h["ID"] in grupos:
+            n = int(grupos[h["ID"]] or 0)
+        elif links.get(h["ID"]):
+            n = None
+        else:
+            proximo += 1; n = proximo
+        linhas_ev.append((h["ID"], "HAZOP", n))
+    for r, (cid, fonte, n) in enumerate(linhas_ev, 2):
+        eve[f"A{r}"] = cid; eve[f"B{r}"] = fonte; eve[f"D{r}"] = n
+        if fonte == "APR":
+            eve[f"C{r}"] = f'=IFERROR(INDEX(CENARIOS!$D:$D,MATCH($A{r},CENARIOS!$A:$A,0)),"")'
+            eve[f"E{r}"] = f'=IF($D{r}="","",IF($D{r}=0,"SEM BOWTIE","Evento Topo #"&TEXT($D{r},"00")&"_BT-"&INSTRUCOES!$B$2&"-"&TEXT($D{r},"000")))'
+        else:
+            eve[f"C{r}"] = f'=IFERROR(INDEX(CENARIOS!$J:$J,MATCH($A{r},CENARIOS!$G:$G,0)),"")'
+            eve[f"E{r}"] = (f'=IF(COUNTIFS(RELACOES!$A:$A,$A{r},RELACOES!$D:$D,"<>")>0,"VINCULADO À APR (segue o BowTie da APR)",'
+                            f'IF($D{r}="","",IF($D{r}=0,"SEM BOWTIE","Evento Topo #"&TEXT($D{r},"00")&"_BT-"&INSTRUCOES!$B$2&"-"&TEXT($D{r},"000"))))')
+        if n and n > 0 and grupos.get(f"#TOPO{n}") and n not in textos_usados:
+            eve[f"F{r}"] = grupos[f"#TOPO{n}"]; textos_usados.add(n)
+        eve[f"F{r}"].fill = amarelo
+        eve[f"A{r}"].number_format = "@"; eve[f"D{r}"].fill = amarelo; eve[f"D{r}"].number_format = "0"
+        for col in "ABCDEF":
             eve[f"{col}{r}"].font = normal; eve[f"{col}{r}"].alignment = topo
-    dv_n = DataValidation(type="whole", operator="between", formula1="1", formula2="999", allow_blank=True)
-    eve.add_data_validation(dv_n); dv_n.add(f"C2:C{max(2, len(apr_candidates) + 1)}")
+    dv_n = DataValidation(type="whole", operator="between", formula1="0", formula2="999", allow_blank=True)
+    eve.add_data_validation(dv_n); dv_n.add(f"D2:D{max(2, len(linhas_ev) + 1)}")
     buf = BytesIO(); wb.save(buf); return buf.getvalue()
 
 
@@ -693,17 +716,29 @@ def ler_planilha_relacoes(data, apr_ids, hazop_ids):
     grupos = None
     if "EVENTOS_TOPO" in wb.sheetnames:
         ws = wb["EVENTOS_TOPO"]; grupos = {}
-        for n, linha in enumerate(ws.iter_rows(min_row=2, values_only=True), 2):
-            if not linha or not linha[0]:
+        linhas = ws.iter_rows(values_only=True)
+        cab = [re.sub(r"[^A-Z]", "", _key(v)) for v in next(linhas, ())]
+        ic = next((i for i, c in enumerate(cab) if c in ("CENARIO", "CENARIOAPR")), 0)
+        inum = next((i for i, c in enumerate(cab) if c.startswith("EVENTOTOPO")), 2)
+        itx = next((i for i, c in enumerate(cab) if c.startswith("TEXTODOEVENTOTOPO")), None)
+        for n, linha in enumerate(linhas, 2):
+            if not linha or len(linha) <= max(ic, inum) or not linha[ic]:
                 continue
-            a = _celula_cenario(linha[0])
-            num = linha[2] if len(linha) > 2 else None
-            if a not in apr_ids:
+            cid = _celula_cenario(linha[ic])
+            if cid not in apr_ids and cid not in hazop_ids:
+                continue
+            num = linha[inum]
+            if num is None or str(num).strip() == "":
+                if cid in apr_ids:
+                    avisos.append(f"EVENTOS_TOPO, linha {n}: {cid} sem número de evento topo; usada a sugestão do site.")
                 continue
             try:
-                grupos[a] = int(float(num))
-            except (TypeError, ValueError):
-                avisos.append(f"EVENTOS_TOPO, linha {n}: {a} sem número de evento topo; usada a sugestão do site.")
+                grupos[cid] = int(float(num))
+                texto = str(linha[itx] or "").strip() if itx is not None and itx < len(linha) else ""
+                if texto and grupos[cid] > 0:
+                    grupos.setdefault(f"#TOPO{grupos[cid]}", texto)
+            except ValueError:
+                avisos.append(f"EVENTOS_TOPO, linha {n}: número '{num}' inválido para {cid}.")
     return {h: v for h, v in links.items()}, grupos, avisos
 
 
@@ -718,18 +753,31 @@ SEM_COR = PatternFill(fill_type=None)
 
 
 def ler_sap(data, project=""):
-    """Lê a lista SAP da unidade (mesma usada no PROCV da equipe).
+    """Lê a lista SAP da unidade e devolve {TAG: (DESCRIPTION, FLOC)}.
 
-    Procura a aba com o código do projeto (ex.: UTE-CBT) ou usa a primeira. Se houver
-    cabeçalho com TAG, FLOC e DESCRI..., usa essas colunas; sem cabeçalho, segue o
-    PROCV da equipe: coluna A = TAG, B = FLOC, C = DESCRIPTION.
-    Devolve {TAG_normalizada: (DESCRIPTION, FLOC)}.
+    Aceita dois formatos:
+    exportação do SAP (colunas "Loc.instalação" e "Descrição"), em que a TAG é a primeira
+    palavra da descrição (ex.: "PSV-90001 SAIDA FILTRO SCRUBBER /SO"), como a "locais SAP VLA";
+    planilha usada no PROCV da equipe (aba com o código da unidade; cabeçalho TAG, FLOC e
+    DESCRIPTION, ou sem cabeçalho com A = TAG, B = FLOC, C = DESCRIPTION).
     """
     wb = load_workbook(BytesIO(data), read_only=True, data_only=True)
     alvo = codigo_projeto(project)
     ws = next((s for s in wb.worksheets if _key(s.title).replace(" ", "-") == alvo), wb.worksheets[0])
     linhas = list(ws.iter_rows(values_only=True))
     wb.close()
+    sap = {}
+    for pos, linha in enumerate(linhas[:10]):
+        cab = [re.sub(r"[^A-Z]", "", _key(v)) for v in (linha or ())]
+        if "TAG" not in cab and any(c.startswith("LOCINSTAL") for c in cab) and "DESCRICAO" in cab:
+            ifl = next(i for i, c in enumerate(cab) if c.startswith("LOCINSTAL")); ide = cab.index("DESCRICAO")
+            for l in linhas[pos + 1:]:
+                if not l or len(l) <= max(ifl, ide) or not l[ifl] or not l[ide]:
+                    continue
+                desc = str(l[ide]).strip(); tag = _tag(desc.split(" ")[0])
+                if re.search(r"\d", tag):
+                    sap.setdefault(tag, (desc, str(l[ifl]).strip()))
+            return sap
     it, ifl, ide, inicio = 0, 1, 2, 0
     for pos, linha in enumerate(linhas[:10]):
         cab = [_key(v) for v in (linha or ())]
@@ -739,7 +787,6 @@ def ler_sap(data, project=""):
             ide = next((i for i, c in enumerate(cab) if c.startswith("DESCRI")), 2)
             inicio = pos + 1
             break
-    sap = {}
     for linha in linhas[inicio:]:
         if not linha or len(linha) <= max(it, ifl, ide) or not linha[it]:
             continue
@@ -776,18 +823,28 @@ def _texto_caso(aprs, linked_hazop, relatorio_apr, relatorio_hazop):
 
 
 def _evento_topo(aprs):
-    perigos = list(dict.fromkeys(str(a.get("Perigo") or "").strip() for a in aprs if a.get("Perigo")))
+    """Evento topo do BowTie a partir dos perigos da APR do grupo.
+
+    Perigos com o mesmo texto-base e trechos diferentes entre colchetes ou parênteses
+    viram um só: "GRANDE VAZAMENTO DE GÁS (LINHA DE 12", LINHA DE 8")". Perigos com
+    textos-base diferentes são unidos por " / ".
+    """
+    perigos = list(dict.fromkeys(re.sub(r"\s+", " ", str(a.get("Perigo") or "")).strip() for a in aprs if a.get("Perigo")))
     if len(perigos) <= 1:
         return perigos[0] if perigos else ""
-    bases = {_key(_sem_colchetes(p)) for p in perigos}
-    trechos = [t.strip() for p in perigos for t in re.findall(r"\[([^\]]*)\]", p)]
-    if len(bases) == 1 and trechos:
-        return f"{_sem_colchetes(perigos[0])} [{'; '.join(dict.fromkeys(trechos))}]"
-    return "; ".join(perigos)
+    grupos = {}
+    for p in perigos:
+        m = re.match(r"^(.*?)\s*[\[(]([^\])]*)[\])]\s*$", p)
+        base, trecho = (m.group(1).strip(), m.group(2).strip()) if m else (p, "")
+        grupos.setdefault(_key(base), [base, []])
+        if trecho:
+            grupos[_key(base)][1].append(trecho)
+    partes = [f"{base} ({', '.join(dict.fromkeys(tr))})" if tr else base for base, tr in grupos.values()]
+    return " / ".join(partes)
 
 
 def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=None, nome="", numero=1,
-                 sap=None, relatorio_apr="", relatorio_hazop=""):
+                 sap=None, relatorio_apr="", relatorio_hazop="", topo_texto=""):
     """Um XLSM por evento topo, no modelo atual da equipe (BT, B1 a B10 e BT - Todos)."""
     wb = load_workbook(TEMPLATE, keep_vba=True)
     bt = wb["BT"]
@@ -795,14 +852,15 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
     sites = {_key(e["SITE CODE"]) for e in elements if e.get("SITE CODE")}
     ids = {_key(e["ID"]) for e in elements if e.get("ID")}
     if len(sites) > 1: issue_list.append(f"{ref}: a lista traz SITE CODE diferentes ({', '.join(sorted(sites))}); usado {codigo_projeto(project)}.")
-    if len(ids) > 1: issue_list.append(f"{ref}: a lista traz IDs diferentes ({', '.join(sorted(ids))}); usado {float(numero)}.")
+    if len(ids) > 1: issue_list.append(f"{ref}: a lista traz IDs diferentes ({', '.join(sorted(ids))}); usado {int(numero)} em W4.")
     site = next(iter(sites)) if len(sites) == 1 else codigo_projeto(project)
     bowtie_id = float(numero)
     if len(ids) == 1:
         try:
-            bowtie_id = float(next(iter(ids)).replace(",", "."))
+            if float(next(iter(ids)).replace(",", ".")) != bowtie_id:
+                issue_list.append(f"{ref}: a coluna ID da lista traz {next(iter(ids))}, mas este é o BowTie {int(numero)}; usado {int(numero)} em W4 (confira o nº do evento topo na planilha de relações).")
         except ValueError:
-            bowtie_id = next(iter(ids))
+            issue_list.append(f"{ref}: ID '{next(iter(ids))}' da lista não é número; usado {int(numero)} em W4.")
     source = aprs[0] if aprs else linked_hazop[0]
     sistema = str(source.get("Sistema") or "").strip()
     titulo = f"NÓ {source['Nó']} - {sistema}" if source.get("Nó") is not None else sistema
@@ -810,10 +868,10 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
     _celula_bt(bt, "C1", "\n".join(caso))
     bt.row_dimensions[1].height = max(45.75, 15 * len(caso))
     _celula_bt(bt, "C3", titulo)
-    top = _evento_topo(aprs)
+    top = (topo_texto or "").strip() or _evento_topo(aprs)
     if not top:
         top = str(linked_hazop[0].get("Desvio") or "").strip() if linked_hazop else ""
-        issue_list.append(f"{ref}: BowTie sem cenário da APR; evento topo provisório = desvio do HAZOP. Conferir aba BT, célula I6.")
+        issue_list.append(f"{ref}: BowTie sem cenário da APR e sem texto de evento topo na planilha de relações; usado o desvio do HAZOP. Conferir aba BT, célula I6.")
 
     ameacas_cat, consequencias_cat, mapa, origem, descartados = _montar_codigos(aprs, linked_hazop, catalogo or {}, top if aprs else "")
     for d in descartados:
@@ -899,7 +957,7 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
     # com a união dos códigos do TC_LIST.
     unicos = {}
     for e in elements:
-        chave = (e["BARREIRA"], _tag(e["TAG"]))
+        chave = (e["BARREIRA"], _tag(e["TAG"]), _key(e.get("FLOC", "")))
         if chave not in unicos:
             unicos[chave] = dict(e)
             continue
@@ -932,7 +990,7 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
                     bt.cell(linha_c[cod], col_esq[nome_b]).fill = COR_BARREIRA
                     bt.cell(dir_c[cod], col_dir[nome_b]).fill = COR_BARREIRA
                     pintadas.add((nome_b, cod))
-                    if nome_b == "B7" and "EXPLOS" in _key(dict(consequencias).get(cod, "")):
+                    if nome_b == "B7" and "EXPLOSAO" in _key(dict(consequencias).get(cod, "")):
                         issue_list.append(f"{ref}: aba B7, célula J{pos}: {e['TAG']} aplicado à consequência {cod} (explosão); pelo contrato, explosão recebe só B6, B8, B9 ou B10.")
                 else:
                     lado = "ameaças (A)" if prevencao else "consequências (C)"
@@ -948,13 +1006,16 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
                 for c in range(1, 13):
                     ws.cell(pos, c)._style = copy(ws.cell(2, c)._style)
             descr, floc = e.get("DESCRIPTION", ""), e.get("FLOC", "")
+            sem_sap = _key(descr) == "LINHA" or re.match(r"(PE-|SM\s*-?\d)", _key(e["TAG"])) is not None
             if sap is not None:
                 achado = sap.get(_tag(e["TAG"]))
                 if achado:
+                    if floc and achado[1] and _key(floc) != _key(achado[1]):
+                        issue_list.append(f"{ref}: aba {nome_b}, célula I{pos}: FLOC de {e['TAG']} na lista ({floc}) diferente do SAP ({achado[1]}); usado o do SAP.")
                     descr = achado[0] or descr; floc = achado[1] or floc
-                else:
-                    issue_list.append(f"{ref}: aba {nome_b}, células F{pos} e I{pos}: TAG {e['TAG']} não encontrada na lista SAP; DESCRIPTION da lista de elementos mantida.")
-            if not floc:
+                elif not floc and not sem_sap:
+                    issue_list.append(f"{ref}: aba {nome_b}, células F{pos} e I{pos}: TAG {e['TAG']} não encontrada na lista SAP e sem FLOC na lista.")
+            if not floc and not sem_sap and sap is None:
                 issue_list.append(f"{ref}: aba {nome_b}, célula I{pos}: FLOC de {e['TAG']} em branco.")
             if not descr:
                 issue_list.append(f"{ref}: aba {nome_b}, célula F{pos}: DESCRIPTION de {e['TAG']} em branco.")
@@ -982,11 +1043,30 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
     todos.sheet_state = "hidden"
     for ws in wb.worksheets:
         ws.freeze_panes = None
+        ws.legacy_drawing = None  # sem comentários no modelo; referência a VML órfão impede o Excel de abrir
     wb.active = 0
     wb.calculation.fullCalcOnLoad = True
     buf = BytesIO(); wb.save(buf)
     rot_a = [f"{c} - {d}" for c, d in ameacas]; rot_c = [f"{c} - {d}" for c, d in consequencias]
     return buf.getvalue(), rot_a, rot_c, elements
+
+
+def verificar_pacote(dados):
+    """Confere se todo relacionamento interno do arquivo aponta para uma parte existente."""
+    import posixpath
+    z = ZipFile(BytesIO(dados)); nomes = set(z.namelist()); faltando = []
+    for n in nomes:
+        if not n.endswith(".rels"):
+            continue
+        base = posixpath.dirname(posixpath.dirname(n))
+        for m in re.finditer(r'Target="([^"]+)"([^>]*)', z.read(n).decode("utf-8", "ignore")):
+            if "External" in m.group(2):
+                continue
+            alvo = m.group(1)
+            caminho = alvo.lstrip("/") if alvo.startswith("/") else posixpath.normpath(posixpath.join(base, alvo))
+            if caminho not in nomes:
+                faltando.append(f"{n} -> {alvo}")
+    return faltando
 
 
 def _pdf_text(value,style):
@@ -1036,6 +1116,9 @@ def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=Non
         valid.append(e)
     rows=matrix_rows(apr_candidates,hazop_candidates,links)
     eventos=_eventos(apr_candidates,grupos)
+    fora=[e for e in valid if e.get("CENARIO_APR") and int(grupos.get(e["CENARIO_APR"]) or 0)<=0 and e["CENARIO_APR"] in grupos]
+    if fora:
+        issues.append(f"{len(fora)} elemento(s) da lista são de cenários APR marcados sem BowTie e não entraram: {', '.join(sorted({e['CENARIO_APR'] for e in fora}))}.")
     out=BytesIO()
     with ZipFile(out,"w",ZIP_DEFLATED) as archive:
         for n,aprs in eventos.items():
@@ -1046,24 +1129,45 @@ def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=Non
             nome=nome_evento_topo(n,project)
             local=[]
             if not chosen:local.append(f"{nome}: nenhum elemento da lista foi atribuído a este BowTie; as abas B1 a B10 ficaram vazias.")
-            excel, threats, effects, chosen=build_bowtie(aprs,linked,chosen,project,local,catalogo,nome,n,sap,relatorio_apr,relatorio_hazop)
+            excel, threats, effects, chosen=build_bowtie(aprs,linked,chosen,project,local,catalogo,nome,n,sap,relatorio_apr,relatorio_hazop,grupos.get(f"#TOPO{n}",""))
             arquivo=nome.replace("Evento Topo","Evento topo")
+            faltando=verificar_pacote(excel)
+            if faltando: raise ValueError(f"{arquivo}: arquivo Excel com parte interna ausente ({faltando[0]}).")
             archive.writestr(f"BowTies/{arquivo}.xlsm",excel)
-            archive.writestr(f"BowTies/{arquivo}.pdf",build_pdf(project,{"ID":nome+" | APR "+", ".join(sorted(ids))},_sem_colchetes(aprs[0].get("Perigo")) if len(aprs)>1 else aprs[0].get("Perigo"),threats,effects,chosen,local))
+            archive.writestr(f"BowTies/{arquivo}.pdf",build_pdf(project,{"ID":nome+" | APR "+", ".join(sorted(ids))},grupos.get(f"#TOPO{n}","") or _evento_topo(aprs),threats,effects,chosen,local))
             issues.extend(local)
-        proximo=max(eventos,default=0)
+        proximo=max(list(eventos)+[int(v) for k,v in grupos.items() if k in hazop_ids and v],default=0)
+        so_hazop={}
         for h in hazop_candidates:
             if links.get(h["ID"]):continue
-            proximo+=1
-            nome=nome_evento_topo(proximo,project)
-            chosen=[e for e in valid if e.get("CENARIO_HAZOP")==h["ID"] and not e.get("CENARIO_APR")]
-            local=[f"{nome} (HAZOP {h['ID']}): cenário HAZOP IV/V sem vínculo com a APR; gerado BowTie isolado para conferência."]
+            if h["ID"] in grupos:
+                num=int(grupos[h["ID"]] or 0)
+                if num<=0:
+                    issues.append(f"HAZOP {h['ID']}: marcado como sem BowTie (EVENTO_TOPO_N = 0).")
+                    continue
+                if num in eventos:
+                    issues.append(f"HAZOP {h['ID']}: nº {num} já é de um BowTie da APR; ligue o HAZOP a essa APR na aba RELACOES para ele entrar nesse BowTie.")
+                    continue
+            else:
+                proximo+=1; num=proximo
+                issues.append(f"HAZOP {h['ID']}: sem vínculo com a APR e sem nº de evento topo; gerado o BowTie #{num:02d} só de HAZOP para conferência.")
+            so_hazop.setdefault(num,[]).append(h)
+        for num,grupo_h in sorted(so_hazop.items()):
+            nome=nome_evento_topo(num,project)
+            hids={h["ID"] for h in grupo_h}
+            chosen=[e for e in valid if e.get("CENARIO_HAZOP") in hids and not e.get("CENARIO_APR")]
+            local=[]
             if not chosen:local.append(f"{nome}: nenhum elemento da lista foi atribuído a este BowTie.")
-            excel, threats, effects, chosen=build_bowtie([],[h],chosen,project,local,catalogo,nome,proximo,sap,relatorio_apr,relatorio_hazop)
+            excel, threats, effects, chosen=build_bowtie([],grupo_h,chosen,project,local,catalogo,nome,num,sap,relatorio_apr,relatorio_hazop,grupos.get(f"#TOPO{num}",""))
             arquivo=nome.replace("Evento Topo","Evento topo")
+            faltando=verificar_pacote(excel)
+            if faltando: raise ValueError(f"{arquivo}: arquivo Excel com parte interna ausente ({faltando[0]}).")
             archive.writestr(f"BowTies/{arquivo}.xlsm",excel)
-            archive.writestr(f"BowTies/{arquivo}.pdf",build_pdf(project,{"ID":nome+" | HAZOP "+h["ID"]},"",threats,effects,chosen,local))
+            archive.writestr(f"BowTies/{arquivo}.pdf",build_pdf(project,{"ID":nome+" | HAZOP "+", ".join(sorted(hids))},grupos.get(f"#TOPO{num}",""),threats,effects,chosen,local))
             issues.extend(local)
+        for a in apr_candidates:
+            if a["ID"] in grupos and int(grupos[a["ID"]] or 0)<=0:
+                issues.append(f"APR {a['ID']}: marcado como sem BowTie (EVENTO_TOPO_N = 0).")
         archive.writestr(f"MATRIZ_BT_{codigo_projeto(project)}.xlsx",excel_matriz_bt(apr_candidates,hazop_candidates,links,grupos,project,relatorio_apr,relatorio_hazop))
         archive.writestr("Pendencias_BowTies.xlsx",export_pendencias(issues))
     return out.getvalue(),issues,rows

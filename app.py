@@ -148,7 +148,7 @@ if area == "BowTies APR + HAZOP":
                 st.stop()
             with st.expander("Conferir os cenários e copiar os IDs para a lista de elementos", expanded=True):
                 st.dataframe(pd.DataFrame([
-                    {"Origem": origem, "ID": c["ID"], "Nó": c.get("Nó"), "Sistema": c.get("Sistema"),
+                    {"Origem": origem, "ID": c["ID"], "Nó": str(c.get("Nó") if c.get("Nó") is not None else ""), "Sistema": c.get("Sistema"),
                      "Cenário": c.get("Cenário"), "Perigo/Desvio": c.get("Perigo", c.get("Desvio", "")),
                      "Efeito/Consequência": c.get("Possíveis efeitos", c.get("Consequência", "")),
                      "Página": c.get("Página PDF")}
@@ -180,7 +180,7 @@ if area == "BowTies APR + HAZOP":
                         st.session_state["bt_rel_sig"] = rel_sig + signature
                     total_rel = sum(len(v) for v in rel_links.values())
                     st.success(f"Planilha aplicada: {total_rel} relação(ões) em {sum(1 for v in rel_links.values() if v)} cenário(s) HAZOP"
-                               + (f" e {len(set(rel_grupos.values()))} evento(s) topo." if rel_grupos else "."))
+                               + (f" e {len({v for k, v in rel_grupos.items() if not str(k).startswith('#') and v and v > 0})} evento(s) topo." if rel_grupos else "."))
                     for aviso in avisos_rel:
                         st.warning(aviso)
             links = {}
@@ -199,13 +199,17 @@ if area == "BowTies APR + HAZOP":
             if rel_grupos:
                 sugestao = {k: rel_grupos.get(k, v) for k, v in sugestao.items()}
             tabela_eventos = st.data_editor(
-                pd.DataFrame([{"ID APR": c["ID"], "Nó": c.get("Nó"), "Perigo": c.get("Perigo", ""), "Evento Topo nº": sugestao[c["ID"]]} for c in candidatos_apr]),
+                pd.DataFrame([{"ID APR": c["ID"], "Nó": str(c.get("Nó") if c.get("Nó") is not None else ""), "Perigo": c.get("Perigo", ""), "Evento Topo nº": sugestao[c["ID"]]} for c in candidatos_apr]),
                 key=f"bt_eventos_{signature[:8]}_{rel_sig[:8]}", hide_index=True, width="stretch",
                 disabled=["ID APR", "Nó", "Perigo"],
-                column_config={"Evento Topo nº": st.column_config.NumberColumn(min_value=1, max_value=999, step=1, required=True)},
+                column_config={"Evento Topo nº": st.column_config.NumberColumn(min_value=0, max_value=999, step=1, required=True, help="0 = cenário sem BowTie")},
             )
             grupos = {linha["ID APR"]: (sugestao[linha["ID APR"]] if pd.isna(linha["Evento Topo nº"]) else int(linha["Evento Topo nº"])) for _, linha in tabela_eventos.iterrows()}
-            st.caption("Nomes: " + "; ".join(sorted({nome_evento_topo(n, nome_projeto or "PROJETO") for n in grupos.values()})))
+            if rel_grupos:
+                grupos.update({k: v for k, v in rel_grupos.items() if k not in grupos})
+            numeros = {k: n for k, n in grupos.items() if not str(k).startswith("#")}
+            st.caption("Nomes: " + "; ".join(sorted({nome_evento_topo(n, nome_projeto or "PROJETO") for n in numeros.values() if n and n > 0}))
+                       + (f". Sem BowTie: {', '.join(sorted(k for k, n in numeros.items() if not n))}" if any(not n for n in numeros.values()) else ""))
             rel_apr = st.session_state.get("bt_rel_apr", ""); rel_hazop = st.session_state.get("bt_rel_hazop", "")
             st.markdown("#### Matriz APR x HAZOP")
             st.download_button("Baixar matriz APR x HAZOP no formato da equipe (.xlsx)", type="primary" if arquivo_rel is not None else "secondary",

@@ -79,7 +79,7 @@ def test_planilha_de_relacoes_ida_e_volta():
     dados = planilha_relacoes(aprs, hazops, {"N1.1": ["N1.2", "N1.3"]}, None, "UTE-CBT")
     links, grupos, avisos = ler_planilha_relacoes(dados, ["N1.2", "N1.3"], ["N1.1", "N1.5"])
     assert links == {"N1.1": ["N1.2", "N1.3"], "N1.5": []}
-    assert grupos == {"N1.2": 1, "N1.3": 1} and not avisos
+    assert grupos == {"N1.2": 1, "N1.3": 1, "N1.5": 2} and not avisos
 
 
 def test_lista_sap_sem_cabecalho_segue_o_procv_da_equipe():
@@ -99,3 +99,9 @@ def test_consequencia_do_hazop_vinculado_nao_entra_no_bowtie():
     assert len(descartados) == 2
     elemento = _remapear_elemento({"CENARIO_APR": "", "CENARIO_HAZOP": "N1.1", "TC_LIST": "A1, C1"}, mapa)
     assert elemento["TC_LIST"] == "A2" and elemento["_FORA"] == ["C1"]
+
+
+def test_modelo_do_bowtie_sem_parte_interna_ausente():
+    from pathlib import Path
+    from bowtie_integrado import TEMPLATE, verificar_pacote
+    assert verificar_pacote(Path(TEMPLATE).read_bytes()) == []

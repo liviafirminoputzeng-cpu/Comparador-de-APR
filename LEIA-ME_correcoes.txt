@@ -48,6 +48,18 @@ Pintura das barreiras: sai do TC_LIST de cada elemento. Um elemento da B5 com "A
 SITE_CODE e ID: código da unidade (UTE-CBT) e número do BowTie (1, 2, 3...), em V4 e W4. As abas B1 a B10 puxam de =BT!$V$4 e =BT!$W$4, como no arquivo da equipe.
 Abas B1 a B10: TAG, DESCRIPTION, FLOC, TC_LIST e, se a lista trouxer, SYSTEM, INSTRUMENT, ALARM, OBSERVACOES e REFERENCIAS. O mesmo TAG na mesma barreira vindo da APR e do HAZOP vira uma linha só, com os códigos somados. Abas sem elemento ficam ocultas, como no arquivo da equipe.
 Lista SAP da unidade (campo novo, opcional): com ela o site preenche DESCRIPTION e FLOC pela TAG, como o PROCV da equipe faz. Aceita a aba com o código da unidade, com cabeçalho TAG, FLOC e DESCRIPTION ou sem cabeçalho (A = TAG, B = FLOC, C = DESCRIPTION). TAG não encontrada vira pendência com a célula exata.
+CORREÇÃO DOS ARQUIVOS QUE NÃO ABRIAM NO EXCEL
+O modelo assets/modelo_bowtie_integrado.xlsm guardava uma referência da aba B10 a uma parte interna inexistente (vmlDrawing10.vml), sobra dos comentários do arquivo da equipe. O Excel recusa o arquivo por isso. O modelo foi limpo e o site agora confere cada BowTie antes de colocá-lo no ZIP; se faltar alguma parte interna, ele para com uma mensagem em vez de entregar um arquivo quebrado.
+
+LISTA SAP NO FORMATO DO SAP
+A "locais SAP VLA" (colunas Loc.instalação e Descrição, com a TAG no início da descrição) passou a ser lida. FLOC da lista de elementos diferente do SAP vira pendência com a célula, e vale o do SAP. Linhas (DESCRIPTION = LINHA) e procedimentos (PE-, SM) ficam sem FLOC, como no padrão da equipe, sem gerar pendência.
+
+TEXTO DO EVENTO TOPO
+A aba EVENTOS_TOPO da planilha de relações tem a coluna opcional TEXTO_DO_EVENTO_TOPO, que fixa o texto da célula I6. Em branco, o site junta os perigos da APR do grupo (mesmo texto-base com os trechos entre parênteses ou colchetes reunidos). O ID em W4 é sempre o número do evento topo.
+
+CENÁRIOS SEM BOWTIE E BOWTIE SÓ DE HAZOP
+Na aba EVENTOS_TOPO da planilha de relações entram os cenários IV/V da APR e do HAZOP. EVENTO_TOPO_N = 0 deixa o cenário sem BowTie (fica registrado nas pendências e fora da matriz). Cenários do HAZOP sem relação com a APR que recebem o mesmo número formam um único BowTie só de HAZOP (ex.: HAZOP 2.6.7, 2.6.8 e 2.6.9 da UTE-VLA no #07). HAZOP ligado a uma APR segue o BowTie dessa APR. Na tela, a tabela de eventos topo também aceita 0.
+
 AMEAÇAS E CONSEQUÊNCIAS VINDAS DO HAZOP
 Regra do BowTie da equipe (#01 da UTE-CBT): do HAZOP vinculado à APR entram só as causas, como ameaças. As consequências do BowTie vêm dos efeitos da APR, porque a consequência do HAZOP descreve o efeito do desvio (em geral o próprio evento topo ou o caminho até ele). Causa do HAZOP igual ao evento topo também não entra. Cada item retirado é registrado nas pendências. O BowTie que só tem HAZOP continua usando a consequência do HAZOP, com pendência.
 Ameaças ou consequências que parecem dizer a mesma coisa com outras palavras, e item da APR com o mesmo texto do evento topo, viram pendência com as células da aba BT.
