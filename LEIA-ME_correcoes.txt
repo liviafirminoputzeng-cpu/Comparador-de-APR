@@ -17,6 +17,7 @@ Nova função para importar os vínculos APR x HAZOP de uma planilha (colunas AP
 
 app.py
 Textos da tela atualizados para as regras novas. Na etapa de vínculos apareceu o botão "Importar correlações APR–HAZOP de uma planilha", que preenche as caixas de seleção automaticamente; as caixas continuam editáveis para conferência.
+A parte "Salvar ou retomar a análise" foi retirada da página de BowTies, junto com o botão "Salvar progresso (.zip)". O arquivo progresso_bowtie.py deixou de ser usado e pode ser apagado do repositório.
 
 tests/test_bowtie_integrado.py
 Testes automáticos das regras novas (arquivo novo, vai dentro da pasta tests).
