@@ -25,8 +25,78 @@ def _juntar(anterior, novo):
     return f"{anterior}\n{novo}"
 
 
-def _valor_linha(linha, campo):
-    """Converte os dois formatos de grade observados nas APRs."""
+def _normalizar_rotulo(valor):
+    """Texto de cabeçalho sem acento, espaço ou quebra de linha (ex.: 'Cenár\nio' -> 'CENARIO')."""
+    import unicodedata
+    texto = unicodedata.normalize("NFKD", str(valor or "")).encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Z]", "", texto.upper())
+
+
+def _mapa_cabecalho(linha):
+    """Reconhece a linha de títulos da planilha e devolve a posição de cada coluna.
+
+    Funciona para qualquer quantidade de colunas que o PDF produza (16, 17, 18...),
+    porque a posição é lida pelo nome da coluna e não pela contagem.
+    """
+    rotulos = [_normalizar_rotulo(c) for c in linha]
+    def achar(*opcoes, inicio=False):
+        for i, r in enumerate(rotulos):
+            if not r:
+                continue
+            for o in opcoes:
+                if (r.startswith(o) if inicio else r == o):
+                    return i
+        return None
+    mapa = {
+        "perigo": achar("PERIGO", "DESVIO"),
+        "causas": achar("CAUSA", "CAUSAS"),
+        "efeitos": achar("POSSIVEISEFEITOS", "CONSEQUENCIA", "CONSEQUENCIAS", "EFEITOS"),
+        "protecao": achar("DETECCAO", inicio=True),
+        "r": achar("R"),
+        "frequencia": achar("F"),
+        "observacoes": achar("OBSERVACOES", inicio=True),
+        "cenario": achar("CENARIO"),
+    }
+    if mapa["perigo"] is None or mapa["cenario"] is None or mapa["causas"] is None:
+        return None
+    sev = achar("CATEGORIADESEVERIDADE")
+    risco = achar("CATEGORIADERISCO")
+    if sev is not None:
+        for k, letra in enumerate("spmi"):
+            mapa[f"sev_{letra}"] = sev + k
+    if risco is not None:
+        for k, letra in enumerate("spmi"):
+            mapa[f"risco_{letra}"] = risco + k
+    mapa["_n"] = len(linha)
+    return mapa
+
+
+def _ajustar_mapa_spmi(linha, mapa):
+    """Usa a segunda linha de títulos (S P M I S P M I) para fixar as colunas exatas."""
+    if not mapa or len(linha) != mapa.get("_n"):
+        return False
+    letras = [(i, _normalizar_rotulo(c)) for i, c in enumerate(linha) if _normalizar_rotulo(c)]
+    sequencia = [l for _, l in letras]
+    if sequencia != list("SPMISPMI"):
+        return False
+    posicoes = [i for i, _ in letras]
+    for k, letra in enumerate("spmi"):
+        mapa[f"sev_{letra}"] = posicoes[k]
+        mapa[f"risco_{letra}"] = posicoes[4 + k]
+    return True
+
+
+def _valor_linha(linha, campo, mapa=None):
+    """Converte a linha da tabela em campos.
+
+    Com mapa (lido do cabeçalho da própria tabela), aceita qualquer layout.
+    Sem mapa, mantém os dois formatos de grade observados nas APRs do SERP.
+    """
+    if mapa and len(linha) == mapa.get("_n"):
+        indice = mapa.get(campo)
+        if indice is None or indice >= len(linha):
+            return ""
+        return _limpar(linha[indice])
     if len(linha) == 18:
         indices = {
             "perigo": 0,
@@ -69,6 +139,11 @@ def _valor_linha(linha, campo):
         return ""
 
     return _limpar(linha[indices[campo]])
+
+
+def _linha_valida(linha, mapa):
+    """A linha pertence à planilha se tem o layout do cabeçalho lido ou um dos layouts SERP."""
+    return (mapa is not None and len(linha) == mapa.get("_n")) or len(linha) in (17, 18)
 
 
 def _separar_protecoes(texto):
@@ -197,8 +272,15 @@ def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
             tabelas = pagina.find_tables()
             for tabela in tabelas:
                 dados = tabela.extract()
+                mapa = None
 
                 for linha in dados:
+                    novo_mapa = _mapa_cabecalho(linha)
+                    if novo_mapa:
+                        mapa = novo_mapa
+                        continue
+                    if _ajustar_mapa_spmi(linha, mapa):
+                        continue
                     texto_linha = " ".join(
                         _limpar(celula).replace("\n", " ")
                         for celula in linha
@@ -246,7 +328,7 @@ def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
                             texto_linha, maxsplit=1, flags=re.I,
                         )[-1].strip()
 
-                    if len(linha) not in (17, 18):
+                    if not _linha_valida(linha, mapa):
                         continue
 
                     texto_cabecalho = texto_linha.casefold()
@@ -263,7 +345,7 @@ def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
                         "categoria de risco",
                     )
                     if (
-                        _valor_linha(linha, "perigo").casefold() == "perigo"
+                        _valor_linha(linha, "perigo", mapa).casefold() == "perigo"
                         or any(
                             marcador in texto_cabecalho
                             for marcador in marcadores_cabecalho
@@ -271,7 +353,7 @@ def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
                     ):
                         continue
 
-                    numero_cenario = _valor_linha(linha, "cenario")
+                    numero_cenario = _valor_linha(linha, "cenario", mapa)
                     inicia_cenario = numero_cenario.isdigit()
 
                     if inicia_cenario:
@@ -289,24 +371,20 @@ def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
                             "Trecho de análise": trecho_atual,
                             "Documentos de referência": documentos_atual,
                             "Cenário": int(numero_cenario),
-                            "Perigo": _valor_linha(linha, "perigo"),
-                            "Causas": _valor_linha(linha, "causas"),
-                            "Possíveis efeitos": _valor_linha(linha, "efeitos"),
-                            "Proteções (texto original)": _valor_linha(
-                                linha, "protecao"
-                            ),
-                            "F": _valor_linha(linha, "frequencia"),
-                            "Sev S": _valor_linha(linha, "sev_s"),
-                            "Sev P": _valor_linha(linha, "sev_p"),
-                            "Sev M": _valor_linha(linha, "sev_m"),
-                            "Sev I": _valor_linha(linha, "sev_i"),
-                            "Risco S": _valor_linha(linha, "risco_s"),
-                            "Risco P": _valor_linha(linha, "risco_p"),
-                            "Risco M": _valor_linha(linha, "risco_m"),
-                            "Risco I": _valor_linha(linha, "risco_i"),
-                            "Observações / Recomendações": _valor_linha(
-                                linha, "observacoes"
-                            ),
+                            "Perigo": _valor_linha(linha, "perigo", mapa),
+                            "Causas": _valor_linha(linha, "causas", mapa),
+                            "Possíveis efeitos": _valor_linha(linha, "efeitos", mapa),
+                            "Proteções (texto original)": _valor_linha(linha, "protecao", mapa),
+                            "F": _valor_linha(linha, "frequencia", mapa),
+                            "Sev S": _valor_linha(linha, "sev_s", mapa),
+                            "Sev P": _valor_linha(linha, "sev_p", mapa),
+                            "Sev M": _valor_linha(linha, "sev_m", mapa),
+                            "Sev I": _valor_linha(linha, "sev_i", mapa),
+                            "Risco S": _valor_linha(linha, "risco_s", mapa),
+                            "Risco P": _valor_linha(linha, "risco_p", mapa),
+                            "Risco M": _valor_linha(linha, "risco_m", mapa),
+                            "Risco I": _valor_linha(linha, "risco_i", mapa),
+                            "Observações / Recomendações": _valor_linha(linha, "observacoes", mapa),
                             "Página PDF": numero_pagina,
                             "Relatório": relatorio,
                             "Aprovação": aprovacao,
@@ -317,7 +395,7 @@ def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
                     if atual is None:
                         continue
 
-                    r = _valor_linha(linha, "r").upper()
+                    r = _valor_linha(linha, "r", mapa).upper()
                     if r in {"S", "C"}:
                         continue
 
@@ -330,7 +408,7 @@ def extrair_cenarios_pdf(arquivo: bytes | BinaryIO):
                     }
                     for destino, origem in campos_continuacao.items():
                         atual[destino] = _juntar(
-                            atual[destino], _valor_linha(linha, origem)
+                            atual[destino], _valor_linha(linha, origem, mapa)
                         )
 
     for cenario in cenarios:

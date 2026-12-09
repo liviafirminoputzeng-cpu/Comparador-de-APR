@@ -1,0 +1,36 @@
+CORREÇÕES DO COMPARADOR DE APR (GERAÇÃO DE BOWTIES)
+Data: 09/12/2026
+
+ARQUIVOS DESTE PACOTE E O QUE MUDOU
+
+extracao.py
+A leitura da APR passou a localizar as colunas pelo cabeçalho de cada tabela, em vez de usar posições fixas. Com isso o site deixa de descartar as folhas de continuação do PDF e lê também APRs em paisagem com colunas extras. Conferido com a APR da UTE-CBT (28 de 28 cenários, 16 candidatos IV/V) e com as APRs originais do SERP (91 cenários, sem perdas).
+
+hazop.py
+Mesma correção aplicada ao HAZOP. Conferido com o HAZOP da UTE-CBT (39 de 39 desvios, 17 candidatos IV/V) e com o original do SERP (634 linhas, sem perdas).
+
+bowtie_integrado.py
+A lista de elementos aceita o cenário escrito como 1.2 ou N1.2. SITE CODE, ID e FLOC em branco não descartam mais o elemento: ele entra no BowTie e o campo fica como pendência. Só ficam de fora as linhas sem barreira válida, sem cenário ou sem TAG.
+Quando a lista tem a aba TC_CENARIOS, a aba BT do BowTie passa a usar essas ameaças e consequências, com os mesmos códigos A e C da lista. Os códigos do HAZOP vinculado continuam a numeração da APR, e o TC_LIST dos elementos do HAZOP é renumerado junto, para que cada elemento aponte para a linha certa da aba BT. Sem a aba TC_CENARIOS, o site faz como antes e usa as causas e os efeitos lidos dos PDFs.
+O site agora avisa quando um BowTie sai sem nenhum elemento e quando um cenário HAZOP IV/V não tem vínculo com a APR.
+Nova função para importar os vínculos APR x HAZOP de uma planilha (colunas APR_ID e HAZOP_ID, ou Desvio HAZOP e Cenário APR).
+
+app.py
+Textos da tela atualizados para as regras novas. Na etapa de vínculos apareceu o botão "Importar correlações APR–HAZOP de uma planilha", que preenche as caixas de seleção automaticamente; as caixas continuam editáveis para conferência.
+
+tests/test_bowtie_integrado.py
+Testes automáticos das regras novas (arquivo novo, vai dentro da pasta tests).
+
+RESULTADO DO TESTE COM A UTE-CBT
+Os 318 elementos da lista entraram nos BowTies, nenhum código do TC_LIST ficou sem linha correspondente na aba BT, e os 16 BowTies da APR mais 1 do HAZOP foram gerados. O arquivo BowTies_UTE-CBT_teste.zip enviado junto é a saída do site corrigido.
+
+COMO SUBIR NO GITHUB PELO NAVEGADOR
+1. Abra https://github.com/liviafirminoputzeng-cpu/Comparador-de-APR e entre na sua conta.
+2. Clique em "Add file" e depois em "Upload files".
+3. Arraste para a página os arquivos extracao.py, hazop.py, bowtie_integrado.py e app.py deste pacote. O GitHub substitui os arquivos de mesmo nome.
+4. Desça até "Commit changes", escreva uma descrição curta (por exemplo "Correção da leitura de APR/HAZOP e da geração de BowTies") e clique em "Commit changes".
+5. Para o teste, entre na pasta tests do repositório, clique de novo em "Add file" e "Upload files", envie test_bowtie_integrado.py e faça o commit.
+6. O Streamlit Cloud atualiza o site sozinho em alguns minutos. Se não atualizar, abra o painel do app em share.streamlit.io e use "Reboot app".
+7. Antes de usar em entrega, gere os BowTies da UTE-CBT pelo site publicado e compare com o ZIP de teste deste pacote.
+
+Observação: a pasta __pycache__ que está no repositório não é usada pelo site e pode ser apagada quando quiser.

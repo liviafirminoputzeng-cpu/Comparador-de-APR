@@ -22,7 +22,7 @@ from exportacao import gerar_excel, nome_arquivo_excel
 from hazop import extrair_hazop, severidade_iv_v
 from analise_export import excel_hazop, excel_matriz_apr
 from bowtie_integrado import (
-    assemble, empty_elements_template, export_matrix, matrix_rows, parse_elements,
+    assemble, empty_elements_template, export_matrix, ler_correlacoes, matrix_rows, parse_catalogo, parse_elements,
 )
 from progresso_bowtie import make_checkpoint, read_checkpoint
 
@@ -138,7 +138,7 @@ if area == "BowTies APR + HAZOP":
     st.download_button("Baixar modelo vazio da lista de elementos", data=empty_elements_template(),
                        file_name="Modelo_lista_elementos_BowTie.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    st.caption("Colunas da lista: CENARIO_APR, CENARIO_HAZOP, BARREIRA, SITE CODE, ID, TAG, DESCRIPTION, FLOC; TC_LIST e AMEACA_OU_CONSEQUENCIA são opcionais. Use os IDs exibidos abaixo; um elemento pode indicar APR, HAZOP ou ambos, mas a correlação precisa constar na matriz.")
+    st.caption("Colunas da lista: CENARIO_APR, CENARIO_HAZOP, BARREIRA, TAG e DESCRIPTION. SITE CODE, ID, FLOC, TC_LIST e AMEACA_OU_CONSEQUENCIA podem ficar em branco e viram pendência. O cenário pode ser escrito como 1.2 ou N1.2; um elemento pode indicar APR, HAZOP ou ambos, mas a correlação precisa constar na matriz.")
     if pdf_apr_bytes and pdf_hazop_bytes:
         if hashlib.sha256(pdf_apr_bytes).digest() == hashlib.sha256(pdf_hazop_bytes).digest():
             st.error("Documento repetido. Por favor, verifique os documentos.")
@@ -175,6 +175,19 @@ if area == "BowTies APR + HAZOP":
             st.markdown("#### Matriz de correlação")
             st.caption("Associe o cenário HAZOP à APR quando a consequência do HAZOP conduzir ao evento topo da APR. Um HAZOP pode se relacionar a mais de uma APR. Se a ligação não estiver comprovada, deixe sem vínculo.")
             ids_apr = {c["ID"]: c for c in candidatos_apr}
+            arquivo_corr = st.file_uploader("Importar correlações APR–HAZOP de uma planilha (opcional)", type=["xlsx"],
+                key="bt_corr_upload", help="Aceita a matriz baixada deste site (colunas APR_ID e HAZOP_ID) ou uma planilha com as colunas Desvio HAZOP e Cenário APR.")
+            if arquivo_corr is not None and st.button("Aplicar correlações da planilha"):
+                try:
+                    importados, avisos_corr = ler_correlacoes(arquivo_corr.getvalue(), list(ids_apr), [h["ID"] for h in candidatos_hazop])
+                    for h in candidatos_hazop:
+                        st.session_state[f"bt_link_{signature[:8]}_{h['ID']}"] = importados.get(h["ID"], [])
+                    st.success(f"{sum(len(v) for v in importados.values())} vínculo(s) aplicados a {len(importados)} cenário(s) HAZOP. Confira abaixo antes de gerar.")
+                    for aviso in avisos_corr:
+                        st.warning(aviso)
+                except Exception as erro:
+                    st.error("Não foi possível ler as correlações da planilha.")
+                    st.code(str(erro))
             links = {}
             for h in candidatos_hazop:
                 with st.expander(f"HAZOP {h['ID']} — {h.get('Desvio','')}"):
@@ -198,19 +211,20 @@ if area == "BowTies APR + HAZOP":
             if lista_bytes is not None:
                 try:
                     elements, problems = parse_elements(lista_bytes)
+                    catalogo = parse_catalogo(lista_bytes)
                 except Exception as erro:
                     st.error("A lista de elementos não pôde ser lida.")
                     st.code(str(erro))
                     st.stop()
-                st.write(f"**{len(elements)}** elementos com campos obrigatórios preenchidos.")
+                st.write(f"**{len(elements)}** elementos lidos da lista.")
                 if problems:
-                    st.warning(f"{len(problems)} linha(s) da lista precisam de correção. Elas não serão associadas aos BowTies.")
+                    st.warning(f"{len(problems)} aviso(s) sobre a lista. Linhas sem barreira, cenário ou TAG não entram nos BowTies; campos SAP em branco apenas ficam pendentes.")
                     with st.expander("Ver pendências da lista"):
                         for problem in problems:st.write(problem)
                 if st.button("Gerar matriz e BowTies em Excel e PDF", type="primary"):
                     try:
                         with st.spinner("Preparando os BowTies e registrando as pendências..."):
-                            pack, issues, _ = assemble(candidatos_apr,candidatos_hazop,links,elements,nome_projeto or "PROJETO",)
+                            pack, issues, _ = assemble(candidatos_apr,candidatos_hazop,links,elements,nome_projeto or "PROJETO",catalogo)
                         st.session_state["bt_output"] = pack
                         st.session_state["bt_issues"] = problems + issues
                         st.session_state["bt_output_signature"] = current_sig

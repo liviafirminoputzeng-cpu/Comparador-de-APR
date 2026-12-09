@@ -5,7 +5,9 @@ import re
 
 import pdfplumber
 
-from extracao import _cabecalho_apr, _juntar, _limpar, _valor_linha
+from extracao import (
+    _ajustar_mapa_spmi, _cabecalho_apr, _juntar, _limpar, _linha_valida, _mapa_cabecalho, _valor_linha,
+)
 
 
 def severidade_iv_v(cenario):
@@ -59,20 +61,27 @@ def extrair_hazop(arquivo):
                     meta["Fluxogramas"] = ""
                 meta["Nó"], meta["Sistema"] = no_pagina, titulo_pagina
             for tabela in pagina.find_tables():
+                mapa = None
                 for linha in tabela.extract():
                     _metadados_linha(linha, meta)
                     if meta.pop("novo_no", False):
                         atual = None
-                    if len(linha) not in (17, 18):
+                    novo_mapa = _mapa_cabecalho(linha)
+                    if novo_mapa:
+                        mapa = novo_mapa
+                        continue
+                    if _ajustar_mapa_spmi(linha, mapa):
+                        continue
+                    if not _linha_valida(linha, mapa):
                         continue
                     texto = " ".join(_limpar(c).replace("\n", " ") for c in linha if _limpar(c))
                     if any(x in texto.casefold() for x in (
                         "segurança, meio ambiente e saúde", "atividade:", "processo:",
                         "documentos de referência:", "situação do estudo:",
                         "categoria de severidade", "categoria de risco", "data de ",
-                    )) or _valor_linha(linha, "perigo").casefold() == "desvio":
+                    )) or _valor_linha(linha, "perigo", mapa).casefold() == "desvio":
                         continue
-                    numero = _valor_linha(linha, "cenario")
+                    numero = _valor_linha(linha, "cenario", mapa)
                     if numero.isdigit():
                         identificador = (
                             f"N{meta['Nó']}.{numero}" if meta["Nó"] is not None
@@ -84,20 +93,20 @@ def extrair_hazop(arquivo):
                             "Descrição do nó": meta["Descrição do nó"],
                             "Fluxogramas": meta["Fluxogramas"],
                             "Cenário": int(numero),
-                            "Desvio": _valor_linha(linha, "perigo"),
-                            "Causa": _valor_linha(linha, "causas"),
-                            "Consequência": _valor_linha(linha, "efeitos"),
-                            "Detecção e salvaguardas": _valor_linha(linha, "protecao"),
-                            "R": _valor_linha(linha, "r"),
-                            "F": _valor_linha(linha, "frequencia"),
-                            **{f"Sev {k}": _valor_linha(linha, f"sev_{k.lower()}") for k in "SPMI"},
-                            **{f"Risco {k}": _valor_linha(linha, f"risco_{k.lower()}") for k in "SPMI"},
-                            "Observações / Recomendações": _valor_linha(linha, "observacoes"),
+                            "Desvio": _valor_linha(linha, "perigo", mapa),
+                            "Causa": _valor_linha(linha, "causas", mapa),
+                            "Consequência": _valor_linha(linha, "efeitos", mapa),
+                            "Detecção e salvaguardas": _valor_linha(linha, "protecao", mapa),
+                            "R": _valor_linha(linha, "r", mapa),
+                            "F": _valor_linha(linha, "frequencia", mapa),
+                            **{f"Sev {k}": _valor_linha(linha, f"sev_{k.lower()}", mapa) for k in "SPMI"},
+                            **{f"Risco {k}": _valor_linha(linha, f"risco_{k.lower()}", mapa) for k in "SPMI"},
+                            "Observações / Recomendações": _valor_linha(linha, "observacoes", mapa),
                             "Página PDF": pagina_num, "Relatório": meta["Relatório"],
                         }
                         cenarios.append(atual)
                         continue
-                    if atual is None or _valor_linha(linha, "r").upper() in {"S", "C"}:
+                    if atual is None or _valor_linha(linha, "r", mapa).upper() in {"S", "C"}:
                         continue
                     for destino, origem in (
                         ("Desvio", "perigo"), ("Causa", "causas"),
@@ -105,7 +114,7 @@ def extrair_hazop(arquivo):
                         ("Detecção e salvaguardas", "protecao"),
                         ("Observações / Recomendações", "observacoes"),
                     ):
-                        atual[destino] = _juntar(atual[destino], _valor_linha(linha, origem))
+                        atual[destino] = _juntar(atual[destino], _valor_linha(linha, origem, mapa))
         if not cenarios:
             raise ValueError("Não foram identificados cenários nas tabelas do HAZOP.")
         ids = [c["ID"] for c in cenarios]

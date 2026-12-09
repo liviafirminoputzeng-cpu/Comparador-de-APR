@@ -48,6 +48,21 @@ def _lines(value):
     return [part.strip() for part in _itens(value) if part.strip()]
 
 
+def normalizar_cenario(valor):
+    """Padroniza o cenário para o formato do site: '1.2', 'N1.2', 'APR 1.2' e 'HAZOP N1.2' viram 'N1.2'.
+
+    IDs internos sem nó (SEM-NÓ-...) e textos que não sejam número de cenário são mantidos.
+    """
+    texto = str(valor or "").strip()
+    if not texto:
+        return ""
+    limpo = re.sub(r"^(?:APR|HAZOP)\s*[-:]?\s*", "", texto, flags=re.I).strip()
+    achado = re.fullmatch(r"(?:N|N[OÓ]\s*)?(\d+(?:\.\d+)+)", limpo, flags=re.I)
+    if achado:
+        return "N" + achado.group(1)
+    return texto
+
+
 def empty_elements_template():
     wb = Workbook()
     ws = wb.active
@@ -67,35 +82,181 @@ def empty_elements_template():
 
 
 def parse_elements(data):
+    """Lê a lista de elementos.
+
+    SITE CODE, ID e FLOC normalmente só existem depois do cadastro no SAP; a falta
+    deles gera pendência, mas o elemento continua sendo levado ao BowTie.
+    Só é descartada a linha sem barreira, sem cenário ou sem TAG.
+    """
     if len(data) > 15 * 1024 * 1024:
         raise ValueError("A lista de elementos excede 15 MB.")
     wb = load_workbook(BytesIO(data), read_only=True, data_only=True)
-    ws = wb.active
-    headers = [ALIASES.get(_key(c.value), _key(c.value)) for c in ws[1]]
-    required = set(COLUMNS[:8])
+    ws = wb["ELEMENTOS"] if "ELEMENTOS" in wb.sheetnames else wb.active
+    headers = [ALIASES.get(_key(c.value), _key(c.value)) for c in next(ws.iter_rows(min_row=1, max_row=1))]
+    required = {"CENARIO_APR", "CENARIO_HAZOP", "BARREIRA", "TAG", "DESCRIPTION"}
     missing = required.difference(headers)
     if missing:
         raise ValueError("Faltam colunas obrigatórias na lista: " + ", ".join(sorted(missing)))
     rows, issues = [], []
+    pendentes = {"SITE CODE": 0, "ID": 0, "FLOC": 0}
     for index, line in enumerate(ws.iter_rows(min_row=2, values_only=True), 2):
         if not any(v is not None and str(v).strip() for v in line):
             continue
         item = {key: str(line[headers.index(key)] or "").strip() if headers.index(key) < len(line) else "" for key in COLUMNS if key in headers}
+        for key in COLUMNS:
+            item.setdefault(key, "")
         item["LINHA"] = index
         barrier = _key(item.get("BARREIRA", "")).replace(" ", "")
         if not re.fullmatch(r"B(?:10|[1-9])", barrier):
             issues.append(f"Linha {index}: barreira deve ser B1 a B10.")
             continue
         item["BARREIRA"] = barrier
-        if not item.get("CENARIO_APR") and not item.get("CENARIO_HAZOP"):
+        item["CENARIO_APR"] = normalizar_cenario(item.get("CENARIO_APR"))
+        item["CENARIO_HAZOP"] = normalizar_cenario(item.get("CENARIO_HAZOP"))
+        if not item["CENARIO_APR"] and not item["CENARIO_HAZOP"]:
             issues.append(f"Linha {index}: indique CENARIO_APR ou CENARIO_HAZOP.")
             continue
-        if not item.get("SITE CODE") or not item.get("ID") or not item.get("TAG") or not item.get("DESCRIPTION") or not item.get("FLOC"):
-            issues.append(f"Linha {index}: faltam SITE CODE, ID, TAG, DESCRIPTION ou FLOC.")
+        if not item.get("TAG"):
+            issues.append(f"Linha {index}: falta a TAG do elemento.")
             continue
+        if not item.get("DESCRIPTION"):
+            issues.append(f"Linha {index}: falta a DESCRIPTION de {item['TAG']}.")
+        for campo in pendentes:
+            if not item.get(campo):
+                pendentes[campo] += 1
         rows.append(item)
     wb.close()
+    for campo, total in pendentes.items():
+        if total:
+            issues.append(f"{total} elemento(s) sem {campo}: foram levados aos BowTies e o campo ficou em branco para preenchimento.")
     return rows, issues
+
+
+def parse_catalogo(data):
+    """Lê a aba TC_CENARIOS da lista (FONTE, CENARIO, CODIGO, TIPO, DESCRICAO), se existir.
+
+    Devolve {("APR"|"HAZOP", "N1.2"): [(codigo, descricao), ...]} com ameaças (A..) e
+    consequências (C..) na ordem da planilha. Sem a aba, devolve {} e o site usa as
+    causas e efeitos extraídos dos PDFs, como antes.
+    """
+    wb = load_workbook(BytesIO(data), read_only=True, data_only=True)
+    if "TC_CENARIOS" not in wb.sheetnames:
+        wb.close()
+        return {}
+    ws = wb["TC_CENARIOS"]
+    linhas = ws.iter_rows(values_only=True)
+    cab = [_key(v) for v in next(linhas, ())]
+    try:
+        i_fonte, i_cen, i_cod, i_desc = (cab.index(c) for c in ("FONTE", "CENARIO", "CODIGO", "DESCRICAO"))
+    except ValueError:
+        wb.close()
+        return {}
+    catalogo = {}
+    for linha in linhas:
+        if not linha or max(i_fonte, i_cen, i_cod, i_desc) >= len(linha):
+            continue
+        fonte = _key(linha[i_fonte]); cen = normalizar_cenario(linha[i_cen])
+        cod = _key(linha[i_cod]).replace(" ", ""); desc = str(linha[i_desc] or "").strip()
+        if fonte not in ("APR", "HAZOP") or not cen or not re.fullmatch(r"[AC]\d+", cod) or not desc:
+            continue
+        catalogo.setdefault((fonte, cen), []).append((cod, desc))
+    wb.close()
+    return catalogo
+
+
+def _montar_codigos(apr, linked_hazop, catalogo):
+    """Junta ameaças e consequências da APR e dos HAZOP vinculados numa só numeração.
+
+    Os códigos da APR são mantidos. Os do HAZOP continuam a sequência (sem repetir
+    descrição já presente) e o mapa devolvido converte o código local do HAZOP no
+    código final da aba BT, para que o TC_LIST dos elementos aponte para a linha certa.
+    """
+    ameacas, consequencias, mapa = [], [], {}
+    def incluir(lista, prefixo, cod, desc, origem):
+        k = _key(desc)
+        for novo, existente in lista:
+            if _key(existente) == k:
+                mapa[(origem, cod)] = novo
+                return
+        novo = cod if origem == "APR" and cod not in [c for c, _ in lista] else f"{prefixo}{len(lista) + 1}"
+        lista.append((novo, desc))
+        mapa[(origem, cod)] = novo
+    fontes = []
+    if apr:
+        fontes.append(("APR", apr["ID"]))
+    fontes += [("HAZOP", h["ID"]) for h in linked_hazop]
+    for fonte, cen in fontes:
+        for cod, desc in catalogo.get((fonte, cen), []):
+            origem = "APR" if fonte == "APR" else ("HAZOP", cen)
+            if cod.startswith("A"):
+                incluir(ameacas, "A", cod, desc, origem)
+            else:
+                incluir(consequencias, "C", cod, desc, origem)
+    return ameacas, consequencias, mapa
+
+
+def _remapear_elemento(e, mapa):
+    """Troca os códigos locais do HAZOP no TC_LIST pelos códigos finais da aba BT."""
+    if e.get("CENARIO_APR") or not e.get("TC_LIST"):
+        return e
+    origem = ("HAZOP", e.get("CENARIO_HAZOP"))
+    codigos = [c for c in re.split(r"[\s,;]+", _key(e["TC_LIST"])) if c]
+    novos = [mapa.get((origem, c), c) for c in codigos]
+    if novos == codigos:
+        return e
+    e = dict(e)
+    e["TC_LIST"] = ", ".join(dict.fromkeys(novos))
+    texto = e.get("AMEACA_OU_CONSEQUENCIA", "")
+    for antigo, novo in zip(codigos, novos):
+        texto = re.sub(rf"\b{antigo}\b", "\x00" + novo, texto)
+    e["AMEACA_OU_CONSEQUENCIA"] = texto.replace("\x00", "")
+    return e
+
+
+def ler_correlacoes(data, apr_ids, hazop_ids):
+    """Lê vínculos HAZOP -> APR de uma planilha.
+
+    Aceita a matriz exportada pelo próprio site (colunas APR_ID e HAZOP_ID) e
+    planilhas com colunas equivalentes, como "Desvio HAZOP" e "Cenário APR".
+    Devolve ({hazop_id: [apr_id, ...]}, avisos).
+    """
+    wb = load_workbook(BytesIO(data), read_only=True, data_only=True)
+    apr_ids, hazop_ids = set(apr_ids), set(hazop_ids)
+    def coluna(cabecalho, preferidas, contem):
+        for i, c in enumerate(cabecalho):
+            if c in preferidas:
+                return i
+        for i, c in enumerate(cabecalho):
+            if all(p in c for p in contem):
+                return i
+        return None
+    for ws in wb.worksheets:
+        linhas = list(ws.iter_rows(min_row=1, max_row=min(ws.max_row or 1, 2000), values_only=True))
+        for pos, linha in enumerate(linhas[:15]):
+            cab = [re.sub(r"[^A-Z]", "", _key(v)) for v in linha]
+            ca = coluna(cab, {"APRID", "CENARIOAPR", "CENARIOAPRRELACIONADO"}, ("CENARIO", "APR"))
+            ch = coluna(cab, {"HAZOPID", "DESVIOHAZOP", "CENARIOHAZOP"}, ("HAZOP",))
+            if ca is None or ch is None or ca == ch:
+                continue
+            links, avisos, ignorados = {}, [], 0
+            for numero, linha_dados in enumerate(linhas[pos + 1:], pos + 2):
+                if not linha_dados or max(ca, ch) >= len(linha_dados):
+                    continue
+                h = normalizar_cenario(linha_dados[ch]); a = normalizar_cenario(linha_dados[ca])
+                if not h or not a:
+                    continue
+                if h not in hazop_ids or a not in apr_ids:
+                    ignorados += 1
+                    continue
+                links.setdefault(h, [])
+                if a not in links[h]:
+                    links[h].append(a)
+            wb.close()
+            if ignorados:
+                avisos.append(f"{ignorados} linha(s) da planilha ligam cenários que não são IV/V na APR ou no HAZOP lidos e foram ignoradas.")
+            return links, avisos
+    wb.close()
+    raise ValueError("Não encontrei colunas de cenário APR e de cenário HAZOP na planilha (ex.: APR_ID e HAZOP_ID).")
 
 
 def _label(c, source):
@@ -178,11 +339,11 @@ def _write_barriers(ws, entries):
     ws.print_area=f"A1:L{max(2,len(entries)+1)}"
 
 
-def build_bowtie(apr, linked_hazop, elements, project, issue_list):
+def build_bowtie(apr, linked_hazop, elements, project, issue_list, catalogo=None):
     """One isolated XLSM from the cleaned, macro-preserving structure."""
     wb=load_workbook(TEMPLATE,keep_vba=True)
     bt=wb["BT"]
-    ids={_key(e["ID"]) for e in elements};sites={_key(e["SITE CODE"]) for e in elements}
+    ids={_key(e["ID"]) for e in elements if e.get("ID")};sites={_key(e["SITE CODE"]) for e in elements if e.get("SITE CODE")}
     if len(ids)>1:issue_list.append(f"{apr.get('ID') if apr else linked_hazop[0]['ID']}: IDs divergentes nos elementos; confira a lista.")
     if len(sites)>1:issue_list.append(f"{apr.get('ID') if apr else linked_hazop[0]['ID']}: SITE CODE divergente; confira a lista.")
     bowtie_id=next(iter(ids)) if len(ids)==1 else ""
@@ -198,23 +359,35 @@ def build_bowtie(apr, linked_hazop, elements, project, issue_list):
     if not top:issue_list.append(f"{source['ID']}: evento topo não comprovado pela APR; preencher após validação.")
     _sheet_cell(bt,"I6",top)
     _sheet_cell(bt,"Z6",top)
-    threats=[]
-    for h in linked_hazop:
-        threats.extend(_lines(h.get("Causa")))
-    if apr:
-        threats.extend(_lines(apr.get("Causas")))
-    threats=list(dict.fromkeys(threats))
-    consequences=list(dict.fromkeys(_lines((apr or {}).get("Possíveis efeitos"))))
+    ameacas_cat, consequencias_cat, mapa = _montar_codigos(apr, linked_hazop, catalogo or {})
+    if ameacas_cat or consequencias_cat:
+        threats=[d for _, d in ameacas_cat]; consequences=[d for _, d in consequencias_cat]
+        codigos_a=[c for c, _ in ameacas_cat]; codigos_c=[c for c, _ in consequencias_cat]
+        elements=[_remapear_elemento(e, mapa) for e in elements]
+        validos=set(codigos_a)|set(codigos_c)
+        for e in elements:
+            fora=[c for c in re.split(r"[\s,;]+", _key(e.get("TC_LIST",""))) if c and c not in validos]
+            if fora:
+                issue_list.append(f"Linha {e['LINHA']}: TC_LIST de {e['TAG']} cita {', '.join(fora)}, que não existe na aba BT deste BowTie.")
+    else:
+        threats=[]
+        for h in linked_hazop:
+            threats.extend(_lines(h.get("Causa")))
+        if apr:
+            threats.extend(_lines(apr.get("Causas")))
+        threats=list(dict.fromkeys(threats))
+        consequences=list(dict.fromkeys(_lines((apr or {}).get("Possíveis efeitos"))))
+        codigos_a=[f"A{i}" for i in range(1,len(threats)+1)]; codigos_c=[f"C{i}" for i in range(1,len(consequences)+1)]
     if not threats:issue_list.append(f"{source['ID']}: sem ameaças extraídas; conferir HAZOP/APR.")
     if not consequences:issue_list.append(f"{source['ID']}: sem consequências APR; conferir antes de aprovar.")
     last=max(9,5+len(threats),5+len(consequences))
     for index in range(10,last+1):
         for column in range(1,37):
             bt.cell(index,column)._style=copy(bt.cell(9,column)._style)
-    for index,desc in enumerate(threats,6):
-        _sheet_cell(bt,f"B{index}",f"A{index-5}");_sheet_cell(bt,f"C{index}",desc)
-    for index,desc in enumerate(consequences,6):
-        _sheet_cell(bt,f"O{index}",desc);_sheet_cell(bt,f"P{index}",f"C{index-5}")
+    for index,(cod,desc) in enumerate(zip(codigos_a,threats),6):
+        _sheet_cell(bt,f"B{index}",cod);_sheet_cell(bt,f"C{index}",desc)
+    for index,(cod,desc) in enumerate(zip(codigos_c,consequences),6):
+        _sheet_cell(bt,f"O{index}",desc);_sheet_cell(bt,f"P{index}",cod)
     for name in (f"B{i}" for i in range(1,11)):
         _write_barriers(wb[name],[e for e in elements if e["BARREIRA"]==name])
     for e in elements:
@@ -222,7 +395,9 @@ def build_bowtie(apr, linked_hazop, elements, project, issue_list):
             issue_list.append(f"Linha {e['LINHA']}: indique para qual ameaça ou consequência o elemento {e['TAG']} atua.")
     # No sample SAP records, DEF/DATA payloads, or BT - Todos data are shipped.
     wb.calculation.fullCalcOnLoad=True
-    buf=BytesIO();wb.save(buf);return buf.getvalue(),threats,consequences
+    buf=BytesIO();wb.save(buf)
+    rot_a=[f"{c} - {d}" for c,d in zip(codigos_a,threats)];rot_c=[f"{c} - {d}" for c,d in zip(codigos_c,consequences)]
+    return buf.getvalue(),rot_a,rot_c,elements
 
 
 def _pdf_text(value,style):
@@ -256,7 +431,7 @@ def build_pdf(project, source, top, threats, consequences, elements, issues):
     doc.build(story);return buf.getvalue()
 
 
-def assemble(apr_candidates,hazop_candidates,links,elements,project):
+def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=None):
     apr_ids={c["ID"] for c in apr_candidates};hazop_ids={c["ID"] for c in hazop_candidates}
     issues=["Os vínculos APR–HAZOP e a efetividade dos elementos nas barreiras precisam de validação técnica conforme Anexo 1D e Guia Bow Tie."];valid=[]
     for e in elements:
@@ -275,7 +450,8 @@ def assemble(apr_candidates,hazop_candidates,links,elements,project):
             linked=[h for h in hazop_candidates if a["ID"] in links.get(h["ID"],[])]
             chosen=[e for e in valid if e.get("CENARIO_APR")==a["ID"] or (e.get("CENARIO_HAZOP") in [h["ID"] for h in linked] and not e.get("CENARIO_APR"))]
             local=[]
-            excel, threats, effects=build_bowtie(a,linked,chosen,project,local)
+            if not chosen:local.append(f"{a['ID']}: nenhum elemento da lista foi atribuído a este BowTie; as abas B1 a B10 ficaram vazias.")
+            excel, threats, effects, chosen=build_bowtie(a,linked,chosen,project,local,catalogo)
             key=re.sub(r"[^\w.-]+","_",a["ID"])
             archive.writestr(f"BowTies/{key}.xlsm",excel)
             archive.writestr(f"BowTies/{key}.pdf",build_pdf(project,a,a.get("Perigo"),threats,effects,chosen,local))
@@ -283,8 +459,9 @@ def assemble(apr_candidates,hazop_candidates,links,elements,project):
         for h in hazop_candidates:
             if links.get(h["ID"]):continue
             chosen=[e for e in valid if e.get("CENARIO_HAZOP")==h["ID"] and not e.get("CENARIO_APR")]
-            local=[]
-            excel, threats, effects=build_bowtie(None,[h],chosen,project,local)
+            local=[f"{h['ID']}: cenário HAZOP IV/V sem vínculo com a APR; gerado BowTie isolado para conferência."]
+            if not chosen:local.append(f"{h['ID']}: nenhum elemento da lista foi atribuído a este BowTie.")
+            excel, threats, effects, chosen=build_bowtie(None,[h],chosen,project,local,catalogo)
             key="HAZOP_"+re.sub(r"[^\w.-]+","_",h["ID"])
             archive.writestr(f"BowTies/{key}.xlsm",excel)
             archive.writestr(f"BowTies/{key}.pdf",build_pdf(project,h,"",threats,effects,chosen,local))
