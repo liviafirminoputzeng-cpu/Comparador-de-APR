@@ -6,7 +6,7 @@ import re
 import pdfplumber
 
 from extracao import (
-    _ajustar_mapa_spmi, _cabecalho_apr, _juntar, _limpar, _linha_valida, _mapa_cabecalho, _valor_linha,
+    _ajustar_mapa_spmi, _cabecalho_apr, _juntar, _limpar, _linha_valida, _mapa_cabecalho, _paginas, _valor_linha,
 )
 
 
@@ -54,7 +54,7 @@ def extrair_hazop(arquivo):
     atual = None
     meta = {"Nó": None, "Sistema": "", "Descrição do nó": "", "Fluxogramas": "", "Relatório": ""}
     with pdfplumber.open(arquivo) as pdf:
-        for pagina_num, pagina in enumerate(pdf.pages, 1):
+        for pagina_num, pagina in _paginas(pdf):
             no_pagina, titulo_pagina = _cabecalho_apr(pagina.extract_text() or "")
             if titulo_pagina:
                 if (no_pagina, titulo_pagina) != (meta["Nó"], meta["Sistema"]):
