@@ -45,13 +45,12 @@ def test_codigos_do_hazop_seguem_a_numeracao_da_apr():
         ("HAZOP", "7.4", "", "C1", "Consequência", "Explosão na fornalha"),
     ]})
     catalogo = parse_catalogo(dados)
-    ameacas, consequencias, mapa, _ = _montar_codigos([{"ID": "N7.4"}], [{"ID": "N7.4"}], catalogo)
+    ameacas, consequencias, mapa, _, _ = _montar_codigos([{"ID": "N7.4"}], [{"ID": "N7.4"}], catalogo)
     assert [c for c, _ in ameacas] == ["A1", "A2"]
     assert [c for c, _ in consequencias] == ["C1"]
     elemento = {"CENARIO_APR": "", "CENARIO_HAZOP": "N7.4", "TC_LIST": "A1, C1", "AMEACA_OU_CONSEQUENCIA": "A1 Passagem; C1 Explosão"}
     novo = _remapear_elemento(elemento, mapa)
     assert novo["TC_LIST"] == "A2, C1"
-    assert novo["AMEACA_OU_CONSEQUENCIA"] == "A2 Passagem; C1 Explosão"
 
 
 def test_agrupamento_e_nome_do_evento_topo():
@@ -87,3 +86,16 @@ def test_lista_sap_sem_cabecalho_segue_o_procv_da_equipe():
     from bowtie_integrado import ler_sap
     dados = _xlsx({"UTE-CBT": [("PSV-G015A", "EREGAL.SIRE.FGNT01.VALV01.0013", "PSV DO FILTRO FT-100")]})
     assert ler_sap(dados, "UTE-CBT") == {"PSV-G015A": ("PSV DO FILTRO FT-100", "EREGAL.SIRE.FGNT01.VALV01.0013")}
+
+
+def test_consequencia_do_hazop_vinculado_nao_entra_no_bowtie():
+    catalogo = {("APR", "N1.2"): [("A1", "Corrosão"), ("C1", "Jato de fogo")],
+                ("HAZOP", "N1.1"): [("A1", "Fogo externo nos filtros"), ("A2", "Grande liberação de gás natural"),
+                                    ("C1", "Ruptura com grande liberação de gás")]}
+    ameacas, consequencias, mapa, _, descartados = _montar_codigos([{"ID": "N1.2"}], [{"ID": "N1.1"}], catalogo, "Grande liberação de gás natural")
+    assert [d for _, d in ameacas] == ["Corrosão", "Fogo externo nos filtros"]
+    assert [d for _, d in consequencias] == ["Jato de fogo"]
+    assert mapa[("HAZOP", "N1.1", "C1")] is None and mapa[("HAZOP", "N1.1", "A2")] is None
+    assert len(descartados) == 2
+    elemento = _remapear_elemento({"CENARIO_APR": "", "CENARIO_HAZOP": "N1.1", "TC_LIST": "A1, C1"}, mapa)
+    assert elemento["TC_LIST"] == "A2" and elemento["_FORA"] == ["C1"]

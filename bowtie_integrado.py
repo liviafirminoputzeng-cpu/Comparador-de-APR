@@ -127,9 +127,10 @@ def parse_elements(data):
                 pendentes[campo] += 1
         rows.append(item)
     wb.close()
-    for campo, total in pendentes.items():
-        if total:
-            issues.append(f"{total} elemento(s) sem {campo}: foram levados aos BowTies e o campo ficou em branco para preenchimento.")
+    if pendentes["SITE CODE"] or pendentes["ID"]:
+        issues.append("SITE CODE e ID em branco na lista: o site usa o código da unidade e o número de cada BowTie (células V4 e W4 da aba BT).")
+    if pendentes["FLOC"]:
+        issues.append(f"{pendentes['FLOC']} elemento(s) sem FLOC na lista: envie a lista SAP da unidade para preencher pela TAG; sem ela, a coluna I das abas B1 a B10 fica em branco.")
     return rows, issues
 
 
@@ -165,19 +166,55 @@ def parse_catalogo(data):
     return catalogo
 
 
-def _montar_codigos(aprs, linked_hazop, catalogo):
-    """Junta ameaças e consequências de todos os cenários do evento topo numa só numeração.
+def _parecido(x, y, limite=0.85):
+    """Compara dois textos ignorando acentos, caixa e pontuação."""
+    from difflib import SequenceMatcher
+    kx = re.sub(r"[^A-Z0-9 ]", " ", _key(x)); ky = re.sub(r"[^A-Z0-9 ]", " ", _key(y))
+    kx = re.sub(r"\s+", " ", kx).strip(); ky = re.sub(r"\s+", " ", ky).strip()
+    if not kx or not ky:
+        return False
+    return kx == ky or SequenceMatcher(None, kx, ky).ratio() >= limite
 
-    A numeração segue a ordem: cenários da APR do evento topo e, depois, os HAZOP
-    vinculados. Descrições repetidas recebem o mesmo código. O mapa devolvido
-    converte (fonte, cenário, código da lista) no código final da aba BT, para que
-    o TC_LIST de cada elemento aponte para a linha certa.
+
+_OPOSTOS = (("ALTA", "BAIXA"), ("ALTO", "BAIXO"), ("MAIOR", "MENOR"), ("ABERTA", "FECHADA"), ("ABERTO", "FECHADO"))
+
+
+def _repetido(x, y):
+    """Textos que dizem a mesma coisa com outras palavras (mesmos TAGs/números e sem sentido oposto)."""
+    if not _parecido(x, y, 0.75):
+        return False
+    tx, ty = set(_key(x).replace(",", " ").split()), set(_key(y).replace(",", " ").split())
+    if {t for t in tx if re.search(r"\d", t)} != {t for t in ty if re.search(r"\d", t)}:
+        return False
+    return not any((a in tx and b in ty) or (b in tx and a in ty) for a, b in _OPOSTOS)
+
+
+def _montar_codigos(aprs, linked_hazop, catalogo, top=""):
+    """Junta ameaças e consequências do evento topo numa só numeração.
+
+    Regra da equipe (BowTie #01 da UTE-CBT): do HAZOP vinculado à APR entram só as
+    causas, como ameaças; as consequências do BowTie vêm dos efeitos da APR, porque a
+    consequência do HAZOP descreve o efeito do desvio (em geral o próprio evento topo).
+    Causa do HAZOP igual ao evento topo também não entra. Sem APR (BowTie só de HAZOP),
+    as consequências do HAZOP são usadas.
+    Devolve (ameaças, consequências, mapa, origem, descartados).
     """
-    ameacas, consequencias, mapa, origem = [], [], {}, {}
+    ameacas, consequencias, mapa, origem, descartados = [], [], {}, {}, []
     fontes = [("APR", a["ID"]) for a in aprs] + [("HAZOP", h["ID"]) for h in linked_hazop]
     for fonte, cen in fontes:
         for cod, desc in catalogo.get((fonte, cen), []):
             lista, prefixo = (ameacas, "A") if cod.startswith("A") else (consequencias, "C")
+            if fonte == "HAZOP" and aprs:
+                if prefixo == "C":
+                    igual = next((c for c, d in consequencias if _parecido(d, desc)), None)
+                    mapa[(fonte, cen, cod)] = igual
+                    if not igual:
+                        descartados.append(f"consequência {cod} do HAZOP {cen.lstrip('N')} ({desc}) não entra: descreve o efeito do desvio, não uma consequência do evento topo")
+                    continue
+                if top and _parecido(desc, top):
+                    mapa[(fonte, cen, cod)] = None
+                    descartados.append(f"causa {cod} do HAZOP {cen.lstrip('N')} ({desc}) não entra: é o próprio evento topo")
+                    continue
             k = _key(desc)
             novo = next((c for c, d in lista if _key(d) == k), None)
             if novo is None:
@@ -185,24 +222,28 @@ def _montar_codigos(aprs, linked_hazop, catalogo):
                 lista.append((novo, desc))
                 origem[novo] = fonte
             mapa[(fonte, cen, cod)] = novo
-    return ameacas, consequencias, mapa, origem
+    return ameacas, consequencias, mapa, origem, descartados
 
 
 def _remapear_elemento(e, mapa):
-    """Troca os códigos do TC_LIST da lista pelos códigos finais da aba BT."""
+    """Troca os códigos do TC_LIST da lista pelos códigos finais da aba BT.
+    Códigos que apontam para item descartado saem do TC_LIST e ficam em _FORA."""
     if not e.get("TC_LIST"):
         return e
     fonte, cen = ("APR", e["CENARIO_APR"]) if e.get("CENARIO_APR") else ("HAZOP", e.get("CENARIO_HAZOP"))
     codigos = [c for c in re.split(r"[\s,;]+", _key(e["TC_LIST"])) if c]
-    novos = [mapa.get((fonte, cen, c), c) for c in codigos]
+    novos, fora = [], []
+    for c in codigos:
+        chave = (fonte, cen, c)
+        if chave in mapa and mapa[chave] is None:
+            fora.append(c)
+        else:
+            novos.append(mapa.get(chave, c))
     if novos == codigos:
         return e
     e = dict(e)
     e["TC_LIST"] = ", ".join(dict.fromkeys(novos))
-    texto = e.get("AMEACA_OU_CONSEQUENCIA", "")
-    for antigo, novo in zip(codigos, novos):
-        texto = re.sub(rf"\b{antigo}\b", "\x00" + novo, texto)
-    e["AMEACA_OU_CONSEQUENCIA"] = texto.replace("\x00", "")
+    e["_FORA"] = fora
     return e
 
 
@@ -774,15 +815,20 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
         top = str(linked_hazop[0].get("Desvio") or "").strip() if linked_hazop else ""
         issue_list.append(f"{ref}: BowTie sem cenário da APR; evento topo provisório = desvio do HAZOP. Conferir aba BT, célula I6.")
 
-    ameacas_cat, consequencias_cat, mapa, origem = _montar_codigos(aprs, linked_hazop, catalogo or {})
+    ameacas_cat, consequencias_cat, mapa, origem, descartados = _montar_codigos(aprs, linked_hazop, catalogo or {}, top if aprs else "")
+    for d in descartados:
+        issue_list.append(f"{ref}: {d}.")
     if ameacas_cat or consequencias_cat:
         ameacas, consequencias = ameacas_cat, consequencias_cat
         elements = [_remapear_elemento(e, mapa) for e in elements]
+        for e in elements:
+            if e.get("_FORA"):
+                issue_list.append(f"{ref}: {e['TAG']} ({e['BARREIRA']}, linha {e['LINHA']} da lista) citava {', '.join(e['_FORA'])} do HAZOP {e.get('CENARIO_HAZOP','').lstrip('N')}, item que não entra no BowTie; o código foi retirado do TC_LIST.")
     else:
         origem = {}
         textos_a = []
         for h in linked_hazop:
-            textos_a += [(t, "HAZOP") for t in _lines(h.get("Causa"))]
+            textos_a += [(t, "HAZOP") for t in _lines(h.get("Causa")) if not (aprs and _parecido(t.lstrip("- "), top))]
         for a in aprs:
             textos_a += [(t, "APR") for t in _lines(a.get("Causas"))]
         vistos, ameacas = set(), []
@@ -800,6 +846,15 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
     if not ameacas: issue_list.append(f"{ref}: sem ameaças; preencher a aba BT a partir da célula C6.")
     if not consequencias: issue_list.append(f"{ref}: sem consequências; preencher a aba BT a partir da célula O6.")
 
+    if not aprs and consequencias:
+        issue_list.append(f"{ref}: BowTie só de HAZOP; as consequências vieram do HAZOP. Conferir aba BT a partir da célula O6.")
+    for grupo, col in ((ameacas, "C"), (consequencias, "O")):
+        for i, (cod, desc) in enumerate(grupo):
+            if aprs and _parecido(desc, top):
+                issue_list.append(f"{ref}: aba BT, célula {col}{6 + i}: {cod} tem o mesmo texto do evento topo (I6); conferir na APR.")
+            for j in range(i):
+                if _repetido(desc, grupo[j][1]):
+                    issue_list.append(f"{ref}: aba BT, células {col}{6 + j} e {col}{6 + i}: {grupo[j][0]} e {cod} parecem dizer a mesma coisa; conferir e juntar na lista.")
     linhas_esq = max(1, len(ameacas), len(consequencias))
     linhas_dir = len(ameacas) + len(consequencias)
     ultima = 5 + max(linhas_esq, linhas_dir)

@@ -48,6 +48,9 @@ Pintura das barreiras: sai do TC_LIST de cada elemento. Um elemento da B5 com "A
 SITE_CODE e ID: código da unidade (UTE-CBT) e número do BowTie (1, 2, 3...), em V4 e W4. As abas B1 a B10 puxam de =BT!$V$4 e =BT!$W$4, como no arquivo da equipe.
 Abas B1 a B10: TAG, DESCRIPTION, FLOC, TC_LIST e, se a lista trouxer, SYSTEM, INSTRUMENT, ALARM, OBSERVACOES e REFERENCIAS. O mesmo TAG na mesma barreira vindo da APR e do HAZOP vira uma linha só, com os códigos somados. Abas sem elemento ficam ocultas, como no arquivo da equipe.
 Lista SAP da unidade (campo novo, opcional): com ela o site preenche DESCRIPTION e FLOC pela TAG, como o PROCV da equipe faz. Aceita a aba com o código da unidade, com cabeçalho TAG, FLOC e DESCRIPTION ou sem cabeçalho (A = TAG, B = FLOC, C = DESCRIPTION). TAG não encontrada vira pendência com a célula exata.
+AMEAÇAS E CONSEQUÊNCIAS VINDAS DO HAZOP
+Regra do BowTie da equipe (#01 da UTE-CBT): do HAZOP vinculado à APR entram só as causas, como ameaças. As consequências do BowTie vêm dos efeitos da APR, porque a consequência do HAZOP descreve o efeito do desvio (em geral o próprio evento topo ou o caminho até ele). Causa do HAZOP igual ao evento topo também não entra. Cada item retirado é registrado nas pendências. O BowTie que só tem HAZOP continua usando a consequência do HAZOP, com pendência.
+Ameaças ou consequências que parecem dizer a mesma coisa com outras palavras, e item da APR com o mesmo texto do evento topo, viram pendência com as células da aba BT.
 Pendencias_BowTies.xlsx: cada pendência indica o BowTie, a aba e a célula a corrigir.
 
 COMO SUBIR NO GITHUB PELO NAVEGADOR
