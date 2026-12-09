@@ -142,3 +142,28 @@ def test_linha_de_salvaguarda_nao_vira_no():
     assert meta["Nó"] == 19 and not meta.get("novo_no")
     _metadados_linha(["Nó 20 - Sistema RH"], meta)
     assert meta["Nó"] == 20
+
+
+def test_lista_de_outro_estudo_e_bloqueada():
+    from bowtie_integrado import conferir_cenarios_lista
+    elementos = [{"CENARIO_APR": "N2.6", "CENARIO_HAZOP": ""}, {"CENARIO_APR": "N2.7", "CENARIO_HAZOP": ""}]
+    erro, aviso = conferir_cenarios_lista(elementos, ["SEM-NÓ-4.6.26"], ["N1.1"])
+    assert erro and "N2.6" in erro and "SEM-NÓ-4.6.26" in erro
+    erro, aviso = conferir_cenarios_lista(elementos + [{"CENARIO_APR": "SEM-NÓ-4.6.26", "CENARIO_HAZOP": ""}], ["SEM-NÓ-4.6.26"], ["N1.1"])
+    assert not erro and "N2.6" in aviso
+
+
+def test_causas_sem_trecho_entre_colchetes():
+    from bowtie_integrado import _causas
+    texto = "[Linha de 250mm da válvula\n0-VG-VB-151 até as\nválvulas 0-VG-VB-227/207 ]\n- Rompimento da tubulação.\n- Falha em Válvulas"
+    assert _causas(texto) == ["Rompimento da tubulação.", "Falha em Válvulas"]
+
+
+def test_hazop_ligado_sem_catalogo_entra_como_ameaca():
+    from bowtie_integrado import _montar_codigos
+    apr = [{"ID": "SEM-NÓ-4.6.26"}]
+    hz = [{"ID": "N1.5", "Causa": "Atuação espúria da chave LSH 005"}]
+    cat = {("APR", "SEM-NÓ-4.6.26"): [("A1", "Rompimento da tubulação"), ("C1", "Explosão")]}
+    ameacas, consequencias, *_ = _montar_codigos(apr, hz, cat, "Grande liberação de gás")
+    assert [d for _, d in ameacas] == ["Rompimento da tubulação", "Atuação espúria da chave LSH 005"]
+    assert [d for _, d in consequencias] == ["Explosão"]

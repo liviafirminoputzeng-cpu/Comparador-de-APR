@@ -23,7 +23,7 @@ from hazop import extrair_hazop, severidade_iv_v
 from analise_export import excel_hazop, excel_matriz_apr
 from bowtie_integrado import (
     agrupar_eventos_topo, assemble, empty_elements_template, excel_matriz_bt, ler_planilha_relacoes, nome_evento_topo, parse_catalogo, parse_elements,
-    PlanilhaDeOutroEstudo, ler_sap, planilha_relacoes,
+    PlanilhaDeOutroEstudo, conferir_cenarios_lista, ler_sap, planilha_relacoes,
 )
 
 
@@ -125,7 +125,7 @@ if area == "BowTies APR + HAZOP":
             st.stop()
         signature = hashlib.sha256(pdf_apr_bytes + pdf_hazop_bytes).hexdigest()
         if st.session_state.get("bt_source_signature") != signature:
-            for name in ("bt_apr", "bt_hazop", "bt_links", "bt_output", "bt_issues", "bt_matrix"):
+            for name in ("bt_apr", "bt_hazop", "bt_hazop_todos", "bt_links", "bt_output", "bt_issues", "bt_matrix"):
                 st.session_state.pop(name, None)
             try:
                 with st.spinner("Lendo todas as páginas da APR e do HAZOP..."):
@@ -133,6 +133,7 @@ if area == "BowTies APR + HAZOP":
                     hazop_data = extrair_hazop(pdf_hazop_bytes)
                 st.session_state["bt_apr"] = [dict(c, **{"Relatório": apr_data.get("relatorio", "")}) for c in apr_data["cenarios"] if severidade_iv_v(c)]
                 st.session_state["bt_hazop"] = hazop_data["filtrados"]
+                st.session_state["bt_hazop_todos"] = hazop_data["cenarios"]
                 st.session_state["bt_rel_apr"] = apr_data.get("relatorio", "")
                 st.session_state["bt_rel_hazop"] = hazop_data.get("relatorio", "")
                 st.session_state["bt_source_signature"] = signature
@@ -142,6 +143,7 @@ if area == "BowTies APR + HAZOP":
         if st.session_state.get("bt_source_signature") == signature:
             candidatos_apr = st.session_state["bt_apr"]
             candidatos_hazop = st.session_state["bt_hazop"]
+            hazop_todos = st.session_state.get("bt_hazop_todos") or candidatos_hazop
             st.write(f"**{len(candidatos_apr)}** cenários APR IV/V e **{len(candidatos_hazop)}** cenários HAZOP IV/V encontrados.")
             if not candidatos_apr and not candidatos_hazop:
                 st.warning("Nenhum cenário IV/V foi encontrado. Confira o PDF e a severidade no estudo.")
@@ -158,7 +160,7 @@ if area == "BowTies APR + HAZOP":
             st.caption("Baixe a planilha de relações, que já vem com os cenários IV/V destes PDFs, preencha as células amarelas e envie de volta. A matriz e os BowTies passam a usar as relações da planilha, sem precisar marcar nada na tela.")
             ids_apr = {c["ID"]: c for c in candidatos_apr}
             st.download_button("Baixar planilha de relações para preencher (.xlsx)",
-                data=planilha_relacoes(candidatos_apr, candidatos_hazop, st.session_state.get("bt_links"), None, nome_projeto or "PROJETO"),
+                data=planilha_relacoes(candidatos_apr, candidatos_hazop, st.session_state.get("bt_links"), None, nome_projeto or "PROJETO", hazop_todos),
                 file_name=f"Relacoes_APR_HAZOP_{(nome_projeto or 'PROJETO').strip().replace(' ', '_')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
             arquivo_rel = st.file_uploader("Planilha de relações preenchida (.xlsx)", type=["xlsx"], key=f"bt_rel_upload_{generation}",
@@ -168,7 +170,7 @@ if area == "BowTies APR + HAZOP":
             if arquivo_rel is not None:
                 rel_sig = hashlib.sha256(arquivo_rel.getvalue()).hexdigest()
                 try:
-                    rel_links, rel_grupos, avisos_rel = ler_planilha_relacoes(arquivo_rel.getvalue(), list(ids_apr), [h["ID"] for h in candidatos_hazop], candidatos_apr)
+                    rel_links, rel_grupos, avisos_rel = ler_planilha_relacoes(arquivo_rel.getvalue(), list(ids_apr), [h["ID"] for h in hazop_todos], candidatos_apr)
                 except PlanilhaDeOutroEstudo as erro:
                     st.error(f"Planilha de relações não aplicada. {erro}")
                     rel_links, avisos_rel, rel_sig = None, [], ""
@@ -177,6 +179,12 @@ if area == "BowTies APR + HAZOP":
                     st.code(str(erro))
                     rel_links, avisos_rel, rel_sig = None, [], ""
                 if rel_links is not None:
+                    # HAZOP ligado à APR entra mesmo sem severidade IV/V (como na matriz da equipe).
+                    ids_iv = {h["ID"] for h in candidatos_hazop}
+                    extras = [h for h in hazop_todos if h["ID"] not in ids_iv and rel_links.get(h["ID"])]
+                    if extras:
+                        candidatos_hazop = candidatos_hazop + extras
+                        st.info("Cenários do HAZOP ligados à APR sem severidade IV/V, incluídos pela planilha: " + ", ".join(h["ID"] for h in extras) + ".")
                     if st.session_state.get("bt_rel_sig") != rel_sig + signature:
                         for h in candidatos_hazop:
                             st.session_state[f"bt_link_{signature[:8]}_{h['ID']}"] = rel_links.get(h["ID"], [])
@@ -230,6 +238,12 @@ if area == "BowTies APR + HAZOP":
                     st.code(str(erro))
                     st.stop()
                 st.write(f"**{len(elements)}** elementos lidos da lista.")
+                erro_lista, aviso_lista = conferir_cenarios_lista(elements, [c["ID"] for c in candidatos_apr], [h["ID"] for h in candidatos_hazop])
+                if erro_lista:
+                    st.error(erro_lista)
+                    st.stop()
+                if aviso_lista:
+                    st.warning(aviso_lista)
                 if problems:
                     st.warning(f"{len(problems)} aviso(s) sobre a lista. Linhas sem barreira, cenário ou TAG não entram nos BowTies; campos SAP em branco apenas ficam pendentes.")
                     with st.expander("Ver pendências da lista"):

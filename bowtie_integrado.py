@@ -200,9 +200,14 @@ def _montar_codigos(aprs, linked_hazop, catalogo, top=""):
     Devolve (ameaças, consequências, mapa, origem, descartados).
     """
     ameacas, consequencias, mapa, origem, descartados = [], [], {}, {}, []
-    fontes = [("APR", a["ID"]) for a in aprs] + [("HAZOP", h["ID"]) for h in linked_hazop]
-    for fonte, cen in fontes:
-        for cod, desc in catalogo.get((fonte, cen), []):
+    fontes = [("APR", a["ID"], a) for a in aprs] + [("HAZOP", h["ID"], h) for h in linked_hazop]
+    tem_catalogo = any(catalogo.get((f, c)) for f, c, _ in fontes)
+    for fonte, cen, cenario in fontes:
+        itens = catalogo.get((fonte, cen), [])
+        if not itens and tem_catalogo and fonte == "HAZOP" and aprs:
+            # HAZOP ligado à APR sem linha na aba TC_CENARIOS: as causas do PDF entram como ameaças.
+            itens = [(f"A{i}", t) for i, t in enumerate(_causas(cenario.get("Causa")), 1)]
+        for cod, desc in itens:
             lista, prefixo = (ameacas, "A") if cod.startswith("A") else (consequencias, "C")
             if fonte == "HAZOP" and aprs:
                 if prefixo == "C":
@@ -245,6 +250,39 @@ def _remapear_elemento(e, mapa):
     e["TC_LIST"] = ", ".join(dict.fromkeys(novos))
     e["_FORA"] = fora
     return e
+
+
+def _causas(texto):
+    """Itens de causa sem o trecho entre colchetes ("[Linha de 250mm da válvula ...]"),
+    que identifica o trecho analisado e não é uma causa."""
+    return [t.lstrip("- ").strip() for t in _lines(re.sub(r"\[[^\]]*\]", "", str(texto or ""))) if t.lstrip("- ").strip()]
+
+
+def conferir_cenarios_lista(elements, apr_ids, hazop_ids):
+    """Confere se os cenários da lista existem entre os lidos nos PDFs.
+
+    Devolve (erro, aviso). erro: nenhum elemento casou com a APR (ou com o HAZOP) embora a
+    lista traga elementos desse estudo; nesse caso os BowTies sairiam sem barreiras.
+    aviso: parte dos cenários da lista não existe nos PDFs.
+    """
+    apr_ids, hazop_ids = set(apr_ids), set(hazop_ids)
+    lista_a = {e["CENARIO_APR"] for e in elements if e.get("CENARIO_APR")}
+    lista_h = {e["CENARIO_HAZOP"] for e in elements if e.get("CENARIO_HAZOP")}
+    fora_a, fora_h = sorted(lista_a - apr_ids), sorted(lista_h - hazop_ids)
+    def amostra(v):
+        return ", ".join(v[:8]) + (" ..." if len(v) > 8 else "")
+    erros = []
+    if lista_a and not (lista_a & apr_ids):
+        erros.append(f"nenhum cenário APR da lista ({amostra(sorted(lista_a))}) existe na APR enviada, cujos cenários IV/V são {amostra(sorted(apr_ids))}")
+    if lista_h and not (lista_h & hazop_ids):
+        erros.append(f"nenhum cenário HAZOP da lista ({amostra(sorted(lista_h))}) existe no HAZOP enviado")
+    if erros:
+        return ("A lista de elementos não corresponde aos PDFs: " + "; ".join(erros)
+                + ". Confira se a lista é deste estudo e use na coluna CENARIO_APR/CENARIO_HAZOP os IDs mostrados na tabela de cenários acima."), ""
+    avisos = []
+    if fora_a: avisos.append(f"APR {amostra(fora_a)}")
+    if fora_h: avisos.append(f"HAZOP {amostra(fora_h)}")
+    return "", ("Cenários da lista que não existem nos PDFs (os elementos deles não entram): " + "; ".join(avisos) + ".") if avisos else ""
 
 
 def _sem_colchetes(texto):
@@ -465,7 +503,8 @@ def excel_matriz_bt(apr_candidates, hazop_candidates, links, grupos, project, re
 
     Cenários APR IV/V em colunas (a partir de I), ordenados pelo nº do evento topo, com o
     nome do evento topo repetido em cada coluna (linha 9, sem mesclagem);
-    cenários HAZOP IV/V em linhas (a partir da 12); célula verde = vínculo indicado.
+    cenários HAZOP ligados à APR (de qualquer severidade) em linhas, a partir da 12;
+    célula verde = vínculo indicado.
     """
     wb = load_workbook(MODELO_MATRIZ)
     ws = wb["APR X HAZOP"]
@@ -499,7 +538,8 @@ def excel_matriz_bt(apr_candidates, hazop_candidates, links, grupos, project, re
     for i, (n, _) in enumerate(colunas):
         ws.cell(9, 9 + i).value = nome_evento_topo(n, project)
     col_por_apr = {a["ID"]: 9 + i for i, (_, a) in enumerate(colunas)}
-    hazop = sorted(hazop_candidates, key=lambda h: (tuple(int(x) for x in re.findall(r"\d+", str(h.get("Nó") or ""))) or (999,), int(h.get("Cenário") or 0)))
+    # Como na matriz da equipe: só entram as linhas do HAZOP ligadas a algum cenário da APR.
+    hazop = sorted([h for h in hazop_candidates if any(a in col_por_apr for a in links.get(h["ID"], []))], key=lambda h: (tuple(int(x) for x in re.findall(r"\d+", str(h.get("Nó") or ""))) or (999,), int(h.get("Cenário") or 0)))
     for r, h in enumerate(hazop, 12):
         valores = [h.get("Fluxogramas", ""), h.get("Desvio", ""), _lista_tracos(h.get("Causa")),
                    _lista_tracos(h.get("Consequência")), h.get("Detecção e salvaguardas", ""), h.get("Cenário", ""),
@@ -551,18 +591,21 @@ def _sev(c):
     return " ".join(f"{d}:{c.get('Sev '+d)}" for d in "SPMI" if c.get("Sev " + d))
 
 
-def planilha_relacoes(apr_candidates, hazop_candidates, links=None, grupos=None, project=""):
+def planilha_relacoes(apr_candidates, hazop_candidates, links=None, grupos=None, project="", hazop_todos=None):
     """Planilha só de relações para preencher e enviar ao site.
 
     RELACOES: uma linha por vínculo HAZOP -> APR (CENARIO_HAZOP e CENARIO_APR).
     EVENTOS_TOPO: nº do evento topo de cada cenário APR (mesmo nº = mesmo BowTie).
-    CENARIOS: lista dos cenários IV/V lidos nos PDFs, usada nas listas suspensas e
-    nas fórmulas de conferência (desvio, causa e perigo aparecem sozinhos).
+    CENARIOS: cenários APR IV/V e todos os cenários do HAZOP (IV/V primeiro), usados nas
+    listas suspensas e nas fórmulas de conferência. O HAZOP ligado à APR pode ter qualquer
+    severidade, como na matriz da equipe (ex.: UTE-IBT, Nó 1, cenários 2, 5, 6 e 8).
     """
     from openpyxl.worksheet.datavalidation import DataValidation
     from openpyxl.comments import Comment
     links = links or {}
     grupos = grupos or agrupar_eventos_topo(apr_candidates)
+    ids_iv = {h["ID"] for h in hazop_candidates}
+    hazop_lista = list(hazop_candidates) + [h for h in (hazop_todos or []) if h["ID"] not in ids_iv]
     wb = Workbook()
     azul = PatternFill("solid", fgColor="18335C"); branco = Font(name="Arial", color="FFFFFF", bold=True)
     amarelo = PatternFill("solid", fgColor="FFF2CC"); normal = Font(name="Arial", size=10)
@@ -581,7 +624,7 @@ def planilha_relacoes(apr_candidates, hazop_candidates, links=None, grupos=None,
         ("Projeto", codigo_projeto(project)),
         ("", None),
         ("Como preencher", None),
-        ("1", "Aba RELACOES: em cada linha, escolha o CENARIO_HAZOP e o CENARIO_APR ligados (células amarelas). Um HAZOP ligado a duas APR ocupa duas linhas. HAZOP sem ligação: deixe CENARIO_APR em branco."),
+        ("1", "Aba RELACOES: em cada linha, escolha o CENARIO_HAZOP e o CENARIO_APR ligados (células amarelas). Um HAZOP ligado a duas APR ocupa duas linhas. HAZOP sem ligação: deixe CENARIO_APR em branco. O CENARIO_HAZOP ligado à APR pode ser de qualquer severidade: a aba CENARIOS traz os IV/V primeiro e, abaixo, os demais cenários do HAZOP."),
         ("2", "Aba EVENTOS_TOPO: informe o nº do evento topo (célula amarela). Cenários com o mesmo número formam um único BowTie; 0 = cenário sem BowTie. Para o HAZOP, o número só vale quando ele não está ligado a nenhuma APR (BowTie só de HAZOP); HAZOP ligado segue o BowTie da APR."),
         ("3", "As colunas brancas (desvio, causa, perigo, nome do BowTie) são fórmulas de conferência e se preenchem sozinhas. TEXTO_DO_EVENTO_TOPO é opcional: preencha em uma linha do grupo para fixar o texto da célula I6 da aba BT; em branco, o site monta pelo perigo da APR."),
         ("4", "Envie esta planilha no site, no campo 'Planilha de relações'. A matriz e os BowTies passam a usar estas relações."),
@@ -606,24 +649,26 @@ def planilha_relacoes(apr_candidates, hazop_candidates, links=None, grupos=None,
     for i, a in enumerate(apr_candidates, 2):
         for col, v in zip("ABCDE", [a["ID"], a.get("Nó"), a.get("Sistema", ""), a.get("Perigo", ""), _sev(a)]):
             cen[f"{col}{i}"] = _texto(v); cen[f"{col}{i}"].font = normal; cen[f"{col}{i}"].alignment = topo
-    for i, h in enumerate(hazop_candidates, 2):
+    for i, h in enumerate(hazop_lista, 2):
         causa = " | ".join(_lines(h.get("Causa")))
         for col, v in zip("GHIJKL", [h["ID"], h.get("Nó"), h.get("Sistema", ""), h.get("Desvio", ""), causa, _sev(h)]):
             cen[f"{col}{i}"] = _texto(v); cen[f"{col}{i}"].font = normal; cen[f"{col}{i}"].alignment = topo
-    fim_a = max(2, len(apr_candidates) + 1); fim_h = max(2, len(hazop_candidates) + 1)
+    fim_a = max(2, len(apr_candidates) + 1); fim_h = max(2, len(hazop_lista) + 1)
     lista_apr = f"CENARIOS!$A$2:$A${fim_a}"; lista_hz = f"CENARIOS!$G$2:$G${fim_h}"
 
     rel = wb.create_sheet("RELACOES", 1)
     cabecalho(rel, ["CENARIO_HAZOP", "DESVIO_HAZOP", "CAUSA_HAZOP", "CENARIO_APR", "PERIGO_APR", "OBSERVACAO"], [16, 24, 60, 16, 45, 40])
     linhas = []
-    for h in hazop_candidates:
+    for h in hazop_lista:
+        if h["ID"] not in ids_iv and not links.get(h["ID"]):
+            continue
         ligados = links.get(h["ID"]) or [""]
         linhas += [(h["ID"], a) for a in ligados]
     total = max(LINHAS_RELACOES, len(linhas) + 50)
     for r in range(2, total + 2):
         h, a = linhas[r - 2] if r - 2 < len(linhas) else ("", "")
         rel[f"A{r}"] = h or None; rel[f"D{r}"] = a or None
-        rel[f"B{r}"] = f'=IF($A{r}="","",IFERROR(INDEX(CENARIOS!$J:$J,MATCH($A{r},CENARIOS!$G:$G,0)),"cenário não é IV/V"))'
+        rel[f"B{r}"] = f'=IF($A{r}="","",IFERROR(INDEX(CENARIOS!$J:$J,MATCH($A{r},CENARIOS!$G:$G,0)),"cenário não existe no HAZOP"))'
         rel[f"C{r}"] = f'=IF($A{r}="","",IFERROR(INDEX(CENARIOS!$K:$K,MATCH($A{r},CENARIOS!$G:$G,0)),""))'
         rel[f"E{r}"] = f'=IF($D{r}="","",IFERROR(INDEX(CENARIOS!$D:$D,MATCH($D{r},CENARIOS!$A:$A,0)),"cenário não é IV/V"))'
         for col in "AD":
@@ -713,7 +758,7 @@ def _conferir_origem(wb, apr_ids, hazop_ids, apr_candidates):
     if not comuns or len(comuns) <= 0.5 * total:
         raise PlanilhaDeOutroEstudo(
             f"A planilha de relações{origem} não corresponde à APR/HAZOP enviada: só {len(comuns)} de {total} cenários dela existem entre os "
-            f"cenários IV/V lidos nos PDFs. Baixe a planilha de relações deste estudo pelo botão acima ou confira se os PDFs são da unidade certa.")
+            f"cenários lidos nos PDFs. Baixe a planilha de relações deste estudo pelo botão acima ou confira se os PDFs são da unidade certa.")
     if diferentes and len(diferentes) >= max(1, 0.3 * len(ids_a & apr_ids)):
         raise PlanilhaDeOutroEstudo(
             f"A planilha de relações{origem} tem cenários com o mesmo número, mas com perigo diferente do PDF da APR "
@@ -732,7 +777,7 @@ def ler_planilha_relacoes(data, apr_ids, hazop_ids, apr_candidates=None):
     if "RELACOES" not in wb.sheetnames:
         links, avisos = ler_correlacoes(data, apr_ids, hazop_ids)
         if not any(links.values()):
-            raise PlanilhaDeOutroEstudo("Nenhuma relação da planilha casou com os cenários IV/V lidos nos PDFs; confira se a planilha é deste estudo.")
+            raise PlanilhaDeOutroEstudo("Nenhuma relação da planilha casou com os cenários lidos nos PDFs; confira se a planilha é deste estudo.")
         return links, None, avisos
     _conferir_origem(wb, apr_ids, hazop_ids, apr_candidates)
     links, avisos, fora = {h: [] for h in hazop_ids}, [], []
@@ -755,7 +800,7 @@ def ler_planilha_relacoes(data, apr_ids, hazop_ids, apr_candidates=None):
         if a not in links[h]:
             links[h].append(a)
     if fora:
-        avisos.append("Cenários que não estão entre os IV/V lidos nos PDFs foram ignorados: " + ", ".join(fora[:15]) + (" ..." if len(fora) > 15 else ""))
+        avisos.append("Cenários que não existem nos PDFs (APR IV/V e HAZOP) foram ignorados: " + ", ".join(fora[:15]) + (" ..." if len(fora) > 15 else ""))
     grupos = None
     if "EVENTOS_TOPO" in wb.sheetnames:
         ws = wb["EVENTOS_TOPO"]; grupos = {}
@@ -931,7 +976,7 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
         for h in linked_hazop:
             textos_a += [(t, "HAZOP") for t in _lines(h.get("Causa")) if not (aprs and _parecido(t.lstrip("- "), top))]
         for a in aprs:
-            textos_a += [(t, "APR") for t in _lines(a.get("Causas"))]
+            textos_a += [(t, "APR") for t in _causas(a.get("Causas"))]
         vistos, ameacas = set(), []
         for t, f in textos_a:
             t = t.lstrip("- ").strip()
@@ -943,7 +988,11 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
                 t = t.lstrip("- ").strip()
                 if _key(t) in vistos: continue
                 vistos.add(_key(t)); consequencias.append((f"C{len(consequencias) + 1}", t))
-        issue_list.append(f"{ref}: a lista não tem a aba TC_CENARIOS; ameaças e consequências foram copiadas da APR/HAZOP e os elementos sem código correspondente não pintam a aba BT.")
+        if catalogo:
+            faltam = ", ".join(sorted({a["ID"] for a in aprs} | {h["ID"] for h in linked_hazop}))
+            issue_list.append(f"{ref}: a aba TC_CENARIOS da lista não tem os cenários {faltam}; ameaças e consequências foram copiadas da APR/HAZOP e os elementos sem código correspondente não pintam a aba BT.")
+        else:
+            issue_list.append(f"{ref}: a lista não tem a aba TC_CENARIOS; ameaças e consequências foram copiadas da APR/HAZOP e os elementos sem código correspondente não pintam a aba BT.")
     if not ameacas: issue_list.append(f"{ref}: sem ameaças; preencher a aba BT a partir da célula C6.")
     if not consequencias: issue_list.append(f"{ref}: sem consequências; preencher a aba BT a partir da célula O6.")
 
@@ -1147,11 +1196,13 @@ def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=Non
     """Gera um BowTie por evento topo e a matriz APR x HAZOP no formato da equipe."""
     grupos=grupos or agrupar_eventos_topo(apr_candidates)
     apr_ids={c["ID"] for c in apr_candidates};hazop_ids={c["ID"] for c in hazop_candidates}
+    erro_lista,_=conferir_cenarios_lista(elements,apr_ids,hazop_ids)
+    if erro_lista: raise ValueError(erro_lista)
     issues=["Os vínculos APR–HAZOP e a efetividade dos elementos nas barreiras precisam de validação técnica conforme Anexo 1D e Guia Bow Tie."];valid=[]
     for e in elements:
         ai=e.get("CENARIO_APR","").strip();hi=e.get("CENARIO_HAZOP","").strip()
         if (ai and ai not in apr_ids) or (hi and hi not in hazop_ids):
-            issues.append(f"Linha {e['LINHA']}: cenário inexistente entre os IV/V: {ai} {hi}.")
+            issues.append(f"Linha {e['LINHA']}: cenário inexistente entre os lidos nos PDFs: {ai} {hi}.")
             continue
         if ai and hi and ai not in links.get(hi,[]):
             issues.append(f"Linha {e['LINHA']}: APR e HAZOP indicados não estão correlacionados na matriz.")

@@ -1,0 +1,21 @@
+Correção: vínculos APR x HAZOP na matriz e BowTies sem barreiras
+
+Substituir no GitHub:
+  app.py
+  bowtie_integrado.py
+  tests/test_bowtie_integrado.py
+
+O que muda no site
+1. A planilha de relações passa a listar todos os cenários do HAZOP (IV/V primeiro, depois
+   os demais). Um HAZOP de qualquer severidade pode ser ligado a um cenário da APR, como na
+   matriz da equipe (UTE-IBT: Nó 1, cenários 2, 5, 6 e 8, severidade II/III, ligados ao #01).
+2. A matriz mostra só as linhas do HAZOP ligadas a algum cenário da APR.
+3. Pela regra do site, as causas do HAZOP ligado entram como ameaças do BowTie da APR,
+   mesmo quando a aba TC_CENARIOS da lista não tem esse cenário do HAZOP.
+4. Se nenhum cenário da lista de elementos existir nos PDFs lidos, o site para com uma
+   mensagem e mostra os IDs esperados, em vez de gerar BowTies sem barreiras.
+5. Ao montar ameaças direto do PDF, o trecho entre colchetes ("[Linha de 250mm ...]") não
+   vira ameaça. Mensagem "a lista não tem a aba TC_CENARIOS" corrigida quando a aba existe
+   mas não traz o cenário.
+
+Depois de enviar: Manage app > Reboot app.
