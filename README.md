@@ -7,6 +7,12 @@ O site tem quatro funções independentes no topo:
 - **Matriz APR IV/V:** recebe somente a APR atualizada, seleciona cenários IV/V e preenche o bloco APR do modelo `assets/modelo_matriz_apr_hazop.xlsx`. O bloco HAZOP e o número do BowTie ficam vazios para preenchimento posterior.
 - **BowTies APR + HAZOP:** recebe a APR e o HAZOP atuais em PDF e a lista de elementos dos P&IDs em XLSX, produz a matriz de correlação e um rascunho de BowTie por cenário APR IV/V ou HAZOP IV/V não correlacionado, em XLSM e PDF. O pacote ZIP traz todos os arquivos; os BowTies também podem ser baixados um por vez.
 
+### Salvar e retomar o progresso de BowTies
+
+Na área **BowTies APR + HAZOP**, use **Salvar progresso (.zip)** após definir as correlações e depois de gerar os resultados. Esse arquivo inclui a APR, o HAZOP, a lista XLSX quando enviada, as correlações escolhidas, a identificação do projeto e o último pacote de resultados válido. Se você modificar os vínculos ou a lista depois da geração, o resultado anterior não será salvo como se ainda correspondesse às novas escolhas: gere novamente e então baixe outro arquivo de progresso.
+
+Para continuar depois, abra a mesma área, selecione o ZIP em **Retomar análise** e clique em **Retomar análise do arquivo**. A página recupera os arquivos, as correlações e os resultados salvos. A sessão do Streamlit continua temporária: guarde o ZIP em local controlado e baixe uma nova cópia após cada alteração que deseja conservar. O arquivo inclui os relatórios integrais; não o compartilhe fora da equipe autorizada. Limite do arquivo de progresso: 200 MB compactados e 450 MB de dados internos.
+
 ## Criar BowTies a partir dos dois estudos
 
 1. Selecione **BowTies APR + HAZOP** e envie a APR e o HAZOP atuais. Confira a tabela com os cenários IV/V e seus IDs. O filtro considera S, P, M ou I.

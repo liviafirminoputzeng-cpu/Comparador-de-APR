@@ -24,6 +24,7 @@ from analise_export import excel_hazop, excel_matriz_apr
 from bowtie_integrado import (
     assemble, empty_elements_template, export_matrix, matrix_rows, parse_elements,
 )
+from progresso_bowtie import make_checkpoint, read_checkpoint
 
 
 st.set_page_config(
@@ -94,30 +95,62 @@ area = st.radio(
 if area == "BowTies APR + HAZOP":
     st.subheader("Criar BowTies a partir de APR, HAZOP e lista de elementos")
     st.info("A matriz exige a indicação dos vínculos APR–HAZOP. A lista precisa indicar o cenário e a barreira B1–B10 de cada elemento. Relações não comprovadas ficam pendentes de revisão.")
-    nome_projeto = st.text_input("Identificação do projeto", placeholder="UTE-TCE")
+    st.markdown("#### Salvar ou retomar a análise")
+    st.caption("O progresso fica em um ZIP no seu computador. Ao retornar, envie esse ZIP para recuperar os documentos, as correlações e os resultados já gerados.")
+    arquivo_progresso = st.file_uploader("Retomar análise: selecione o arquivo de progresso (.zip)", type=["zip"], key="bt_checkpoint_upload")
+    if st.button("Retomar análise do arquivo", disabled=arquivo_progresso is None):
+        try:
+            restored = read_checkpoint(arquivo_progresso.getvalue())
+        except ValueError as erro:
+            st.error(str(erro))
+        else:
+            for key in list(st.session_state):
+                if key.startswith("bt_link_"):
+                    del st.session_state[key]
+            for key in ("bt_apr", "bt_hazop", "bt_links", "bt_source_signature", "bt_output", "bt_issues", "bt_output_signature"):
+                st.session_state.pop(key, None)
+            st.session_state["bt_upload_generation"] = st.session_state.get("bt_upload_generation", 0) + 1
+            st.session_state["bt_restored"] = restored
+            st.session_state["bt_project_name"] = restored["project"]
+            st.rerun()
+    if st.session_state.get("bt_restored"):
+        st.success("Projeto retomado. Os documentos e vínculos salvos estão disponíveis abaixo.")
+        if st.button("Descartar projeto retomado"):
+            st.session_state.pop("bt_restored", None)
+            for key in list(st.session_state):
+                if key.startswith("bt_link_") or key in ("bt_apr", "bt_hazop", "bt_links", "bt_source_signature", "bt_output", "bt_issues", "bt_output_signature"):
+                    del st.session_state[key]
+            st.session_state["bt_upload_generation"] = st.session_state.get("bt_upload_generation", 0) + 1
+            st.rerun()
+    nome_projeto = st.text_input("Identificação do projeto", placeholder="UTE-TCE", key="bt_project_name")
+    generation = st.session_state.get("bt_upload_generation", 0)
     col_apr, col_hazop, col_itens = st.columns(3)
     with col_apr:
-        pdf_apr = st.file_uploader("APR atual (PDF)", type=["pdf"], key="bt_apr_pdf")
+        pdf_apr = st.file_uploader("APR atual (PDF)", type=["pdf"], key=f"bt_apr_pdf_{generation}")
     with col_hazop:
-        pdf_hazop = st.file_uploader("HAZOP atual (PDF)", type=["pdf"], key="bt_hazop_pdf")
+        pdf_hazop = st.file_uploader("HAZOP atual (PDF)", type=["pdf"], key=f"bt_hazop_pdf_{generation}")
     with col_itens:
-        lista_itens = st.file_uploader("Lista de elementos dos P&IDs (XLSX)", type=["xlsx"], key="bt_elementos_excel")
+        lista_itens = st.file_uploader("Lista de elementos dos P&IDs (XLSX)", type=["xlsx"], key=f"bt_elementos_excel_{generation}")
+    restored = st.session_state.get("bt_restored", {})
+    pdf_apr_bytes = pdf_apr.getvalue() if pdf_apr else restored.get("apr")
+    pdf_hazop_bytes = pdf_hazop.getvalue() if pdf_hazop else restored.get("hazop")
+    lista_bytes = lista_itens.getvalue() if lista_itens else restored.get("elements")
     st.download_button("Baixar modelo vazio da lista de elementos", data=empty_elements_template(),
                        file_name="Modelo_lista_elementos_BowTie.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     st.caption("Colunas da lista: CENARIO_APR, CENARIO_HAZOP, BARREIRA, SITE CODE, ID, TAG, DESCRIPTION, FLOC; TC_LIST e AMEACA_OU_CONSEQUENCIA são opcionais. Use os IDs exibidos abaixo; um elemento pode indicar APR, HAZOP ou ambos, mas a correlação precisa constar na matriz.")
-    if pdf_apr and pdf_hazop:
-        if hashlib.sha256(pdf_apr.getvalue()).digest() == hashlib.sha256(pdf_hazop.getvalue()).digest():
+    if pdf_apr_bytes and pdf_hazop_bytes:
+        if hashlib.sha256(pdf_apr_bytes).digest() == hashlib.sha256(pdf_hazop_bytes).digest():
             st.error("Documento repetido. Por favor, verifique os documentos.")
             st.stop()
-        signature = hashlib.sha256(pdf_apr.getvalue() + pdf_hazop.getvalue()).hexdigest()
+        signature = hashlib.sha256(pdf_apr_bytes + pdf_hazop_bytes).hexdigest()
         if st.session_state.get("bt_source_signature") != signature:
             for name in ("bt_apr", "bt_hazop", "bt_links", "bt_output", "bt_issues", "bt_matrix"):
                 st.session_state.pop(name, None)
             try:
                 with st.spinner("Lendo todas as páginas da APR e do HAZOP..."):
-                    apr_data = extrair_cenarios_pdf(pdf_apr.getvalue())
-                    hazop_data = extrair_hazop(pdf_hazop.getvalue())
+                    apr_data = extrair_cenarios_pdf(pdf_apr_bytes)
+                    hazop_data = extrair_hazop(pdf_hazop_bytes)
                 st.session_state["bt_apr"] = [dict(c, **{"Relatório": apr_data.get("relatorio", "")}) for c in apr_data["cenarios"] if severidade_iv_v(c)]
                 st.session_state["bt_hazop"] = hazop_data["filtrados"]
                 st.session_state["bt_source_signature"] = signature
@@ -146,17 +179,25 @@ if area == "BowTies APR + HAZOP":
             for h in candidatos_hazop:
                 with st.expander(f"HAZOP {h['ID']} — {h.get('Desvio','')}"):
                     st.write(f"**Consequência HAZOP:** {h.get('Consequência') or '(sem informação)'}")
+                    widget_key = f"bt_link_{signature[:8]}_{h['ID']}"
+                    if widget_key not in st.session_state and signature == hashlib.sha256(restored.get("apr", b"") + restored.get("hazop", b"")).hexdigest():
+                        st.session_state[widget_key] = [id_ for id_ in restored.get("links", {}).get(h["ID"], []) if id_ in ids_apr]
                     chosen = st.multiselect("Evento(s) topo da APR relacionados", list(ids_apr),
                         format_func=lambda id_: f"{id_} | {ids_apr[id_].get('Sistema','')} | {ids_apr[id_].get('Perigo','')}",
-                        key=f"bt_link_{signature[:8]}_{h['ID']}")
+                        key=widget_key)
                     links[h["ID"]] = chosen
             st.session_state["bt_links"] = links
             matrix = matrix_rows(candidatos_apr, candidatos_hazop, links)
             st.download_button("Baixar matriz APR–HAZOP (.xlsx)", data=export_matrix(matrix),
                 file_name="Matriz_APR_HAZOP.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-            if lista_itens is not None:
+            current_sig = hashlib.sha256((signature + hashlib.sha256(lista_bytes or b"").hexdigest() + json.dumps(links,sort_keys=True) + nome_projeto).encode()).hexdigest()
+            if restored.get("output") and restored.get("output_signature") == current_sig and st.session_state.get("bt_output_signature") != current_sig:
+                st.session_state["bt_output"] = restored["output"]
+                st.session_state["bt_issues"] = restored["issues"]
+                st.session_state["bt_output_signature"] = current_sig
+            if lista_bytes is not None:
                 try:
-                    elements, problems = parse_elements(lista_itens.getvalue())
+                    elements, problems = parse_elements(lista_bytes)
                 except Exception as erro:
                     st.error("A lista de elementos não pôde ser lida.")
                     st.code(str(erro))
@@ -166,7 +207,6 @@ if area == "BowTies APR + HAZOP":
                     st.warning(f"{len(problems)} linha(s) da lista precisam de correção. Elas não serão associadas aos BowTies.")
                     with st.expander("Ver pendências da lista"):
                         for problem in problems:st.write(problem)
-                current_sig = hashlib.sha256((signature + hashlib.sha256(lista_itens.getvalue()).hexdigest() + json.dumps(links,sort_keys=True) + nome_projeto).encode()).hexdigest()
                 if st.button("Gerar matriz e BowTies em Excel e PDF", type="primary"):
                     try:
                         with st.spinner("Preparando os BowTies e registrando as pendências..."):
@@ -193,6 +233,17 @@ if area == "BowTies APR + HAZOP":
                         st.warning(f"{len(st.session_state['bt_issues'])} pendência(s) para conferência técnica.")
                         with st.expander("Ver pendências"):
                             for issue in st.session_state["bt_issues"]:st.write(issue)
+            try:
+                checkpoint = make_checkpoint(
+                    pdf_apr_bytes, pdf_hazop_bytes, lista_bytes, nome_projeto, links,
+                    st.session_state.get("bt_output") if st.session_state.get("bt_output_signature") == current_sig else None,
+                    st.session_state.get("bt_issues") if st.session_state.get("bt_output_signature") == current_sig else None,
+                    current_sig if st.session_state.get("bt_output_signature") == current_sig else None,
+                )
+                st.download_button("Salvar progresso (.zip)", data=checkpoint,
+                                   file_name="Progresso_BowTies_APR_HAZOP.zip", mime="application/zip")
+            except ValueError as erro:
+                st.warning(str(erro))
     st.stop()
 
 if area == "HAZOP IV/V":
