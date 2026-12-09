@@ -463,7 +463,8 @@ def _revisao(relatorio):
 def excel_matriz_bt(apr_candidates, hazop_candidates, links, grupos, project, relatorio_apr="", relatorio_hazop=""):
     """Matriz APR x HAZOP no formato usado pela equipe (MATRIZ_BT_UTE_XXX).
 
-    Cenários APR IV/V em colunas (a partir de I), agrupados pelo nº do evento topo;
+    Cenários APR IV/V em colunas (a partir de I), ordenados pelo nº do evento topo, com o
+    nome do evento topo repetido em cada coluna (linha 9, sem mesclagem);
     cenários HAZOP IV/V em linhas (a partir da 12); célula verde = vínculo indicado.
     """
     wb = load_workbook(MODELO_MATRIZ)
@@ -493,15 +494,10 @@ def excel_matriz_bt(apr_candidates, hazop_candidates, links, grupos, project, re
         for r in (10, 11):
             ws.cell(r, pos)._style = copy(estilo_col[r])
         ws.column_dimensions[ws.cell(1, pos).column_letter].width = largura
-    inicio = 9
-    for i in range(len(colunas) + 1):
-        if i == len(colunas) or (i > 0 and colunas[i][0] != colunas[i - 1][0]):
-            fim = 9 + i - 1
-            n = colunas[inicio - 9][0]
-            ws.cell(9, inicio).value = nome_evento_topo(n, project)
-            if fim > inicio:
-                ws.merge_cells(start_row=9, start_column=inicio, end_row=9, end_column=fim)
-            inicio = 9 + i
+    # Sem mesclagem: cada coluna da APR recebe o nome do seu evento topo, para que
+    # filtros, cópias e conferências não dependam de células mescladas.
+    for i, (n, _) in enumerate(colunas):
+        ws.cell(9, 9 + i).value = nome_evento_topo(n, project)
     col_por_apr = {a["ID"]: 9 + i for i, (_, a) in enumerate(colunas)}
     hazop = sorted(hazop_candidates, key=lambda h: (tuple(int(x) for x in re.findall(r"\d+", str(h.get("Nó") or ""))) or (999,), int(h.get("Cenário") or 0)))
     for r, h in enumerate(hazop, 12):

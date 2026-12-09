@@ -105,3 +105,13 @@ def test_modelo_do_bowtie_sem_parte_interna_ausente():
     from pathlib import Path
     from bowtie_integrado import TEMPLATE, verificar_pacote
     assert verificar_pacote(Path(TEMPLATE).read_bytes()) == []
+
+
+def test_matriz_sem_celulas_mescladas_na_linha_do_evento_topo():
+    from io import BytesIO
+    from openpyxl import load_workbook
+    aprs = [{"ID": "N1.2", "Nó": 1, "Cenário": 2, "Perigo": "A"}, {"ID": "N1.4", "Nó": 1, "Cenário": 4, "Perigo": "B"}]
+    dados = excel_matriz_bt(aprs, [], {}, {"N1.2": 1, "N1.4": 1}, "UTE-VLA")
+    ws = load_workbook(BytesIO(dados)).worksheets[2]
+    assert not [r for r in ws.merged_cells.ranges if r.min_row == 9 and r.min_col >= 9]
+    assert ws["I9"].value == ws["J9"].value == "Evento Topo #01_BT-UTE-VLA-001"
