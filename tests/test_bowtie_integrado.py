@@ -2,7 +2,8 @@ from io import BytesIO
 
 from openpyxl import Workbook
 
-from bowtie_integrado import _montar_codigos, _remapear_elemento, normalizar_cenario, parse_catalogo, parse_elements
+from bowtie_integrado import (_montar_codigos, _remapear_elemento, agrupar_eventos_topo, excel_matriz_bt, ler_correlacoes,
+    nome_evento_topo, normalizar_cenario, parse_catalogo, parse_elements)
 
 
 def _xlsx(abas):
@@ -44,10 +45,39 @@ def test_codigos_do_hazop_seguem_a_numeracao_da_apr():
         ("HAZOP", "7.4", "", "C1", "Consequência", "Explosão na fornalha"),
     ]})
     catalogo = parse_catalogo(dados)
-    ameacas, consequencias, mapa = _montar_codigos({"ID": "N7.4"}, [{"ID": "N7.4"}], catalogo)
+    ameacas, consequencias, mapa = _montar_codigos([{"ID": "N7.4"}], [{"ID": "N7.4"}], catalogo)
     assert [c for c, _ in ameacas] == ["A1", "A2"]
     assert [c for c, _ in consequencias] == ["C1"]
     elemento = {"CENARIO_APR": "", "CENARIO_HAZOP": "N7.4", "TC_LIST": "A1, C1", "AMEACA_OU_CONSEQUENCIA": "A1 Passagem; C1 Explosão"}
     novo = _remapear_elemento(elemento, mapa)
     assert novo["TC_LIST"] == "A2, C1"
     assert novo["AMEACA_OU_CONSEQUENCIA"] == "A2 Passagem; C1 Explosão"
+
+
+def test_agrupamento_e_nome_do_evento_topo():
+    aprs = [{"ID": "N1.2", "Nó": 1, "Perigo": "Grande vazamento de GN [linha A]"},
+            {"ID": "N1.4", "Nó": 1, "Perigo": "Grande vazamento de GN [linha B]"},
+            {"ID": "N2.2", "Nó": 2, "Perigo": "Grande vazamento de GR"}]
+    assert agrupar_eventos_topo(aprs) == {"N1.2": 1, "N1.4": 1, "N2.2": 2}
+    assert nome_evento_topo(2, "UTE-CBT") == "Evento Topo #02_BT-UTE-CBT-002"
+
+
+def test_matriz_no_formato_da_equipe_e_leitura_de_volta():
+    aprs = [{"ID": "N1.2", "Nó": 1, "Sistema": "Gás natural", "Cenário": 2, "Perigo": "Grande vazamento"},
+            {"ID": "N2.2", "Nó": 2, "Sistema": "Gás de refinaria", "Cenário": 2, "Perigo": "Grande vazamento"}]
+    hazops = [{"ID": "N1.1", "Nó": 1, "Sistema": "Gás natural", "Cenário": 1, "Desvio": "PRESSÃO MAIOR"},
+              {"ID": "N2.3", "Nó": 2, "Sistema": "Gás de refinaria", "Cenário": 3, "Desvio": "NÍVEL MENOR"}]
+    links = {"N1.1": ["N1.2"], "N2.3": []}
+    dados = excel_matriz_bt(aprs, hazops, links, {"N1.2": 1, "N2.2": 1}, "UTE-CBT")
+    lidos, avisos = ler_correlacoes(dados, ["N1.2", "N2.2"], ["N1.1", "N2.3"])
+    assert lidos == {"N1.1": ["N1.2"]} and not avisos
+
+
+def test_planilha_de_relacoes_ida_e_volta():
+    from bowtie_integrado import ler_planilha_relacoes, planilha_relacoes
+    aprs = [{"ID": "N1.2", "Nó": 1, "Perigo": "Grande vazamento"}, {"ID": "N1.3", "Nó": 1, "Perigo": "Grande vazamento"}]
+    hazops = [{"ID": "N1.1", "Nó": 1, "Desvio": "PRESSÃO MAIOR"}, {"ID": "N1.5", "Nó": 1, "Desvio": "NÍVEL MENOR"}]
+    dados = planilha_relacoes(aprs, hazops, {"N1.1": ["N1.2", "N1.3"]}, None, "UTE-CBT")
+    links, grupos, avisos = ler_planilha_relacoes(dados, ["N1.2", "N1.3"], ["N1.1", "N1.5"])
+    assert links == {"N1.1": ["N1.2", "N1.3"], "N1.5": []}
+    assert grupos == {"N1.2": 1, "N1.3": 1} and not avisos

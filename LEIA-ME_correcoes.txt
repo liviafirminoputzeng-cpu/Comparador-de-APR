@@ -19,16 +19,33 @@ app.py
 Textos da tela atualizados para as regras novas. Na etapa de vínculos apareceu o botão "Importar correlações APR–HAZOP de uma planilha", que preenche as caixas de seleção automaticamente; as caixas continuam editáveis para conferência.
 A parte "Salvar ou retomar a análise" foi retirada da página de BowTies, junto com o botão "Salvar progresso (.zip)". O arquivo progresso_bowtie.py deixou de ser usado e pode ser apagado do repositório.
 
+assets/modelo_matriz_bt.xlsx (arquivo novo)
+Modelo da matriz no formato da equipe, montado a partir da MATRIZ_BT_UTE_CBT: abas CAPA, Documentação e APR X HAZOP, com os mesmos rótulos, cores, larguras e alturas. Vai dentro da pasta assets do repositório.
+
+MATRIZ NO FORMATO DA EQUIPE
+O site passou a gerar a MATRIZ_BT_<projeto>.xlsx igual às matrizes das outras termelétricas. Os cenários APR IV/V ficam em colunas a partir de I (sistema, fluxograma, descrição, nº do cenário, perigo, causa, efeito, salvaguardas e nº do evento topo), e os cenários HAZOP IV/V ficam em linhas a partir da 12 (fluxograma, desvio, causa, efeito, salvaguardas, nº do cenário, descrição do nó e nó). O vínculo aparece como célula verde no cruzamento, com o mesmo verde da matriz da CBT. A linha "Nº do Evento Topo/BT" é mesclada sobre os cenários do mesmo evento topo. A CAPA e a aba Documentação recebem o número dos relatórios lidos nos PDFs.
+A tela ganhou a tabela "Eventos topo", onde se define o número do evento topo de cada cenário APR. A sugestão inicial junta o mesmo nó e o mesmo perigo (sem o trecho entre colchetes) e pode ser alterada. Cada número vira um BowTie só, com o nome no padrão "Evento Topo #01_BT-UTE-CBT-001".
+PLANILHA DE RELAÇÕES
+As relações APR x HAZOP não precisam mais ser marcadas uma a uma na tela. Depois de enviar a APR e o HAZOP, o site oferece o botão "Baixar planilha de relações para preencher", com quatro abas:
+INSTRUCOES: como preencher e o código do projeto usado no nome dos BowTies.
+RELACOES: uma linha por relação, com CENARIO_HAZOP e CENARIO_APR em células amarelas com lista suspensa. Desvio, causa e perigo aparecem sozinhos por fórmula, para conferência. HAZOP sem relação fica com CENARIO_APR em branco; HAZOP ligado a duas APR ocupa duas linhas.
+EVENTOS_TOPO: nº do evento topo de cada cenário da APR (célula amarela) e o nome do BowTie calculado por fórmula.
+CENARIOS: os cenários IV/V lidos nos PDFs, que alimentam as listas e as fórmulas.
+Com a planilha preenchida, envie no campo "Planilha de relações preenchida". O site aplica as relações e os eventos topo na hora, e o botão da matriz já baixa a MATRIZ_BT pronta. As caixas de seleção continuam disponíveis em "Conferir ou ajustar as relações na tela", já marcadas com o que veio da planilha.
+O mesmo campo aceita uma matriz no formato da equipe (as células pintadas viram as relações).
+O ZIP gerado traz os BowTies, a MATRIZ_BT_<projeto>.xlsx e um arquivo Pendencias_BowTies.xlsx.
+
 tests/test_bowtie_integrado.py
 Testes automáticos das regras novas (arquivo novo, vai dentro da pasta tests).
 
 RESULTADO DO TESTE COM A UTE-CBT
-Os 318 elementos da lista entraram nos BowTies, nenhum código do TC_LIST ficou sem linha correspondente na aba BT, e os 16 BowTies da APR mais 1 do HAZOP foram gerados. O arquivo BowTies_UTE-CBT_teste.zip enviado junto é a saída do site corrigido.
+Os 318 elementos da lista entraram nos BowTies, nenhum código do TC_LIST ficou sem linha correspondente na aba BT, e os 16 BowTies da APR mais 1 do HAZOP foram gerados com os nomes no padrão do contrato, junto com a MATRIZ_BT_UTE-CBT.xlsx. O arquivo BowTies_UTE-CBT_teste.zip enviado junto é a saída do site corrigido.
 
 COMO SUBIR NO GITHUB PELO NAVEGADOR
 1. Abra https://github.com/liviafirminoputzeng-cpu/Comparador-de-APR e entre na sua conta.
 2. Clique em "Add file" e depois em "Upload files".
 3. Arraste para a página os arquivos extracao.py, hazop.py, bowtie_integrado.py e app.py deste pacote. O GitHub substitui os arquivos de mesmo nome.
+3a. Entre na pasta assets do repositório, clique em "Add file" e "Upload files", envie modelo_matriz_bt.xlsx e faça o commit. Sem esse arquivo a matriz não é gerada.
 4. Desça até "Commit changes", escreva uma descrição curta (por exemplo "Correção da leitura de APR/HAZOP e da geração de BowTies") e clique em "Commit changes".
 5. Para o teste, entre na pasta tests do repositório, clique de novo em "Add file" e "Upload files", envie test_bowtie_integrado.py e faça o commit.
 6. O Streamlit Cloud atualiza o site sozinho em alguns minutos. Se não atualizar, abra o painel do app em share.streamlit.io e use "Reboot app".

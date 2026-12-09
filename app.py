@@ -22,8 +22,15 @@ from exportacao import gerar_excel, nome_arquivo_excel
 from hazop import extrair_hazop, severidade_iv_v
 from analise_export import excel_hazop, excel_matriz_apr
 from bowtie_integrado import (
-    assemble, empty_elements_template, export_matrix, ler_correlacoes, matrix_rows, parse_catalogo, parse_elements,
+    agrupar_eventos_topo, assemble, empty_elements_template, excel_matriz_bt, ler_planilha_relacoes, nome_evento_topo, parse_catalogo, parse_elements,
+    planilha_relacoes,
 )
+
+
+def _itens_curto(valor, limite=2):
+    partes = [p.strip(" -") for p in re.split(r"\n\s*-\s*|^\s*-\s*", str(valor or "")) if p.strip(" -")]
+    return [re.sub(r"\s+", " ", p)[:70] for p in partes[:limite]]
+
 
 
 st.set_page_config(
@@ -124,6 +131,8 @@ if area == "BowTies APR + HAZOP":
                     hazop_data = extrair_hazop(pdf_hazop_bytes)
                 st.session_state["bt_apr"] = [dict(c, **{"Relatório": apr_data.get("relatorio", "")}) for c in apr_data["cenarios"] if severidade_iv_v(c)]
                 st.session_state["bt_hazop"] = hazop_data["filtrados"]
+                st.session_state["bt_rel_apr"] = apr_data.get("relatorio", "")
+                st.session_state["bt_rel_hazop"] = hazop_data.get("relatorio", "")
                 st.session_state["bt_source_signature"] = signature
             except Exception as erro:
                 st.error("Não foi possível ler os estudos. Confira os PDFs e a mensagem abaixo.")
@@ -142,37 +151,66 @@ if area == "BowTies APR + HAZOP":
                      "Efeito/Consequência": c.get("Possíveis efeitos", c.get("Consequência", "")),
                      "Página": c.get("Página PDF")}
                     for origem, conjunto in (("APR", candidatos_apr), ("HAZOP", candidatos_hazop)) for c in conjunto
-                ]), use_container_width=True, hide_index=True)
-            st.markdown("#### Matriz de correlação")
-            st.caption("Associe o cenário HAZOP à APR quando a consequência do HAZOP conduzir ao evento topo da APR. Um HAZOP pode se relacionar a mais de uma APR. Se a ligação não estiver comprovada, deixe sem vínculo.")
+                ]), width="stretch", hide_index=True)
+            st.markdown("#### Relações APR x HAZOP")
+            st.caption("Baixe a planilha de relações, que já vem com os cenários IV/V destes PDFs, preencha as células amarelas e envie de volta. A matriz e os BowTies passam a usar as relações da planilha, sem precisar marcar nada na tela.")
             ids_apr = {c["ID"]: c for c in candidatos_apr}
-            arquivo_corr = st.file_uploader("Importar correlações APR–HAZOP de uma planilha (opcional)", type=["xlsx"],
-                key="bt_corr_upload", help="Aceita a matriz baixada deste site (colunas APR_ID e HAZOP_ID) ou uma planilha com as colunas Desvio HAZOP e Cenário APR.")
-            if arquivo_corr is not None and st.button("Aplicar correlações da planilha"):
+            st.download_button("Baixar planilha de relações para preencher (.xlsx)",
+                data=planilha_relacoes(candidatos_apr, candidatos_hazop, st.session_state.get("bt_links"), None, nome_projeto or "PROJETO"),
+                file_name=f"Relacoes_APR_HAZOP_{(nome_projeto or 'PROJETO').strip().replace(' ', '_')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            arquivo_rel = st.file_uploader("Planilha de relações preenchida (.xlsx)", type=["xlsx"], key=f"bt_rel_upload_{generation}",
+                help="Aceita a planilha de relações deste site, a matriz no formato da equipe (MATRIZ_BT_UTE_XXX, com as células de vínculo pintadas) ou uma planilha com as colunas Cenário HAZOP e Cenário APR.")
+            rel_grupos = None
+            rel_sig = ""
+            if arquivo_rel is not None:
+                rel_sig = hashlib.sha256(arquivo_rel.getvalue()).hexdigest()
                 try:
-                    importados, avisos_corr = ler_correlacoes(arquivo_corr.getvalue(), list(ids_apr), [h["ID"] for h in candidatos_hazop])
-                    for h in candidatos_hazop:
-                        st.session_state[f"bt_link_{signature[:8]}_{h['ID']}"] = importados.get(h["ID"], [])
-                    st.success(f"{sum(len(v) for v in importados.values())} vínculo(s) aplicados a {len(importados)} cenário(s) HAZOP. Confira abaixo antes de gerar.")
-                    for aviso in avisos_corr:
-                        st.warning(aviso)
+                    rel_links, rel_grupos, avisos_rel = ler_planilha_relacoes(arquivo_rel.getvalue(), list(ids_apr), [h["ID"] for h in candidatos_hazop])
                 except Exception as erro:
-                    st.error("Não foi possível ler as correlações da planilha.")
+                    st.error("Não foi possível ler a planilha de relações. Confira se as abas e os cabeçalhos são os da planilha baixada.")
                     st.code(str(erro))
+                    rel_links, avisos_rel, rel_sig = None, [], ""
+                if rel_links is not None:
+                    if st.session_state.get("bt_rel_sig") != rel_sig + signature:
+                        for h in candidatos_hazop:
+                            st.session_state[f"bt_link_{signature[:8]}_{h['ID']}"] = rel_links.get(h["ID"], [])
+                        st.session_state["bt_rel_sig"] = rel_sig + signature
+                    total_rel = sum(len(v) for v in rel_links.values())
+                    st.success(f"Planilha aplicada: {total_rel} relação(ões) em {sum(1 for v in rel_links.values() if v)} cenário(s) HAZOP"
+                               + (f" e {len(set(rel_grupos.values()))} evento(s) topo." if rel_grupos else "."))
+                    for aviso in avisos_rel:
+                        st.warning(aviso)
             links = {}
-            for h in candidatos_hazop:
-                with st.expander(f"HAZOP {h['ID']} — {h.get('Desvio','')}"):
-                    st.write(f"**Consequência HAZOP:** {h.get('Consequência') or '(sem informação)'}")
+            with st.expander("Conferir ou ajustar as relações na tela", expanded=arquivo_rel is None):
+                st.caption("Associe o cenário HAZOP à APR quando a consequência do HAZOP conduzir ao evento topo da APR. Um HAZOP pode se relacionar a mais de uma APR. Se a ligação não estiver comprovada, deixe sem vínculo.")
+                for h in candidatos_hazop:
                     widget_key = f"bt_link_{signature[:8]}_{h['ID']}"
-                    chosen = st.multiselect("Evento(s) topo da APR relacionados", list(ids_apr),
+                    chosen = st.multiselect(f"HAZOP {h['ID']} | {h.get('Desvio','')} | {' / '.join(_itens_curto(h.get('Consequência')))}", list(ids_apr),
                         format_func=lambda id_: f"{id_} | {ids_apr[id_].get('Sistema','')} | {ids_apr[id_].get('Perigo','')}",
                         key=widget_key)
                     links[h["ID"]] = chosen
             st.session_state["bt_links"] = links
-            matrix = matrix_rows(candidatos_apr, candidatos_hazop, links)
-            st.download_button("Baixar matriz APR–HAZOP (.xlsx)", data=export_matrix(matrix),
-                file_name="Matriz_APR_HAZOP.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-            current_sig = hashlib.sha256((signature + hashlib.sha256(lista_bytes or b"").hexdigest() + json.dumps(links,sort_keys=True) + nome_projeto).encode()).hexdigest()
+            st.markdown("#### Eventos topo (um BowTie por número)")
+            st.caption("Cenários da APR com o mesmo número formam um único BowTie e ficam agrupados na linha 'Nº do Evento Topo/BT' da matriz. A sugestão inicial junta o mesmo nó e o mesmo perigo; ajuste o número quando precisar.")
+            sugestao = agrupar_eventos_topo(candidatos_apr)
+            if rel_grupos:
+                sugestao = {k: rel_grupos.get(k, v) for k, v in sugestao.items()}
+            tabela_eventos = st.data_editor(
+                pd.DataFrame([{"ID APR": c["ID"], "Nó": c.get("Nó"), "Perigo": c.get("Perigo", ""), "Evento Topo nº": sugestao[c["ID"]]} for c in candidatos_apr]),
+                key=f"bt_eventos_{signature[:8]}_{rel_sig[:8]}", hide_index=True, width="stretch",
+                disabled=["ID APR", "Nó", "Perigo"],
+                column_config={"Evento Topo nº": st.column_config.NumberColumn(min_value=1, max_value=999, step=1, required=True)},
+            )
+            grupos = {linha["ID APR"]: (sugestao[linha["ID APR"]] if pd.isna(linha["Evento Topo nº"]) else int(linha["Evento Topo nº"])) for _, linha in tabela_eventos.iterrows()}
+            st.caption("Nomes: " + "; ".join(sorted({nome_evento_topo(n, nome_projeto or "PROJETO") for n in grupos.values()})))
+            rel_apr = st.session_state.get("bt_rel_apr", ""); rel_hazop = st.session_state.get("bt_rel_hazop", "")
+            st.markdown("#### Matriz APR x HAZOP")
+            st.download_button("Baixar matriz APR x HAZOP no formato da equipe (.xlsx)", type="primary" if arquivo_rel is not None else "secondary",
+                data=excel_matriz_bt(candidatos_apr, candidatos_hazop, links, grupos, nome_projeto or "PROJETO", rel_apr, rel_hazop),
+                file_name=f"MATRIZ_BT_{(nome_projeto or 'PROJETO').strip().replace(' ', '_')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            current_sig = hashlib.sha256((signature + hashlib.sha256(lista_bytes or b"").hexdigest() + json.dumps(links,sort_keys=True) + json.dumps(grupos,sort_keys=True) + nome_projeto).encode()).hexdigest()
             if lista_bytes is not None:
                 try:
                     elements, problems = parse_elements(lista_bytes)
@@ -189,7 +227,7 @@ if area == "BowTies APR + HAZOP":
                 if st.button("Gerar matriz e BowTies em Excel e PDF", type="primary"):
                     try:
                         with st.spinner("Preparando os BowTies e registrando as pendências..."):
-                            pack, issues, _ = assemble(candidatos_apr,candidatos_hazop,links,elements,nome_projeto or "PROJETO",catalogo)
+                            pack, issues, _ = assemble(candidatos_apr,candidatos_hazop,links,elements,nome_projeto or "PROJETO",catalogo,grupos,rel_apr,rel_hazop)
                         st.session_state["bt_output"] = pack
                         st.session_state["bt_issues"] = problems + issues
                         st.session_state["bt_output_signature"] = current_sig
@@ -531,7 +569,7 @@ if (
         with aba_antiga:
             st.dataframe(
                 tabela_antiga,
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
                 height=500,
             )
@@ -539,7 +577,7 @@ if (
         with aba_atualizada:
             st.dataframe(
                 tabela_atualizada,
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
                 height=500,
             )
@@ -646,7 +684,7 @@ if (
                 ]
                 st.dataframe(
                     tabela_filtrada,
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                     height=520,
                 )
@@ -658,7 +696,7 @@ if (
                 )
                 st.dataframe(
                     tabela_comparativo,
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                     height=520,
                 )
@@ -678,7 +716,7 @@ if (
                 ]
                 st.dataframe(
                     alteracoes_filtradas.style.apply(_cor_linha_alteracao, axis=1),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                     height=520,
                 )
@@ -778,7 +816,7 @@ if (
                 ]
                 st.dataframe(
                     bowtie_filtrado,
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                     height=520,
                 )
