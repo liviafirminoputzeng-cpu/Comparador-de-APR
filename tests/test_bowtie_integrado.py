@@ -129,3 +129,16 @@ def test_planilha_de_relacoes_de_outro_estudo_e_bloqueada():
         ler_planilha_relacoes(dados, ["N1.2"], ["N1.1.2"], [{"ID": "N1.2", "Perigo": "Liberação de ácido sulfúrico"}])
     links, _, _ = ler_planilha_relacoes(dados, ["N1.2"], ["N1.1.2"], aprs)
     assert links == {"N1.1.2": ["N1.2"]}
+
+
+def test_linha_de_salvaguarda_nao_vira_no():
+    """'no 1-SB-PT-149, seguido de' (texto quebrado do HAZOP da UTE-IBT) não é cabeçalho de nó."""
+    from extracao import _cabecalho_apr
+    from hazop import _metadados_linha
+    assert _cabecalho_apr("no 1-SB-PT-149, seguido de\nabertura automática") == (None, "")
+    assert _cabecalho_apr("Nó 19 - Sistema de Média Pressão HRSG Situação do Estudo: Aprovado")[0] == 19
+    meta = {"Nó": 19, "Sistema": "Sistema de Média Pressão HRSG"}
+    _metadados_linha(["no 1-SB-PT-149, seguido de"], meta)
+    assert meta["Nó"] == 19 and not meta.get("novo_no")
+    _metadados_linha(["Nó 20 - Sistema RH"], meta)
+    assert meta["Nó"] == 20

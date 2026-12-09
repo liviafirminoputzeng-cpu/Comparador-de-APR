@@ -21,7 +21,9 @@ def severidade_iv_v(cenario):
 def _metadados_linha(linha, metadados):
     for celula in linha:
         valor = _limpar(celula)
-        no = re.match(r"^N[oó]\s+(\d+(?:[.,]\d+)*)\s*[-–:]\s*([^\n]+)", valor, re.I)
+        # Só "Nó 19 - Sistema ..." (N maiúsculo, separador com espaço ou dois-pontos);
+        # "no 1-SB-PT-149, seguido de" é continuação de salvaguarda, não nó.
+        no = re.match(r"^N[oOóÓ]\s+(\d+(?:[.,]\d+)*)(?:\s+[-–]\s*|\s*[-–]\s+|\s*:\s*)([^\n]+)", valor)
         if no:
             numero_texto = no.group(1).replace(",", ".")
             numero = int(numero_texto) if numero_texto.isdigit() else numero_texto

@@ -213,7 +213,12 @@ def _separar_protecoes(texto):
 def _cabecalho_apr(texto):
     """Lê o título da seção sem presumir que toda APR enumere os nós."""
     linhas = [_limpar(linha) for linha in texto.splitlines()]
-    padrao_no = re.compile(r"^N[oóº°]\s*(?:n[.º°]\s*)?(\d+(?:[.,]\d+)*)\s*[-–:]\s*(.+)$", re.I)
+    # "Nó 19 - Sistema ..." com N maiúsculo. Uma linha de texto quebrada como
+    # "no 1-SB-PT-149, seguido de" (salvaguarda) não é cabeçalho de nó: o hífen
+    # colado ao número e à TAG não separa número e título.
+    padrao_no = re.compile(
+        r"^N[oOóÓº°]\s*(?:[nN][.º°]\s*)?(\d+(?:[.,]\d+)*)(?:\s+[-–]\s*|\s*[-–]\s+|\s*:\s*)(.+)$"
+    )
     padrao_titulo = re.compile(
         r"^(?:t[ií]tulo(?:\s+do\s+cen[aá]rio)?|sistema|"
         r"n[oóº°](?!\s*\d)|planilha\s*(?:n[.º°]?\s*)?\d+)\s*[-–:]\s*(.+)$",

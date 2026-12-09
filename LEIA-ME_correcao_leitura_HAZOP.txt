@@ -1,0 +1,19 @@
+Correção da leitura do HAZOP (erro "Cenários HAZOP com IDs repetidos")
+
+Substituir no GitHub, na mesma pasta de cada arquivo:
+  extracao.py
+  hazop.py
+  tests/test_bowtie_integrado.py
+
+Causa: no HAZOP rev. J da UTE-IBT, várias páginas começam com a continuação de uma
+salvaguarda quebrada em linhas, por exemplo "no 1-SB-PT-149, seguido de". O site
+lia essa linha como cabeçalho "Nó 1" e numerava os cenários dos nós 19 e 20 como
+N1.10 a N1.34, repetindo os IDs do Nó 1 verdadeiro.
+
+Correção: só conta como cabeçalho de nó a linha com N maiúsculo e o número separado
+do título por " - " ou ":" (ex.: "Nó 19 - Sistema de Média Pressão HRSG").
+
+Conferência: HAZOP J da UTE-IBT com 1.184 cenários em 56 nós e nenhum ID repetido;
+APR F da UTE-IBT lida sem erro (55 cenários). HAZOP e APR da UTE-CBT, HAZOP K da UTE-VLA e
+APR K de referência com resultado idêntico ao de antes da correção.
+Depois de enviar, reiniciar o app no Streamlit (Manage app > Reboot app).
