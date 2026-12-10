@@ -100,7 +100,6 @@ area = st.radio(
 
 if area == "BowTies APR + HAZOP":
     st.subheader("Criar BowTies a partir de APR, HAZOP e lista de elementos")
-    st.info("A matriz exige a indicação dos vínculos APR–HAZOP. A lista precisa indicar o cenário e a barreira B1–B10 de cada elemento. Relações não comprovadas ficam pendentes de revisão.")
     nome_projeto = st.text_input("Identificação do projeto", placeholder="UTE-TCE", key="bt_project_name")
     generation = st.session_state.get("bt_upload_generation", 0)
     col_apr, col_hazop, col_itens = st.columns(3)
@@ -109,16 +108,14 @@ if area == "BowTies APR + HAZOP":
     with col_hazop:
         pdf_hazop = st.file_uploader("HAZOP atual (PDF)", type=["pdf"], key=f"bt_hazop_pdf_{generation}")
     with col_itens:
-        lista_itens = st.file_uploader("Lista de elementos dos P&IDs (XLSX)", type=["xlsx"], key=f"bt_elementos_excel_{generation}")
+        lista_itens = st.file_uploader("Lista de elementos dos P&IDs (XLSX)", type=["xlsx"], key=f"bt_elementos_excel_{generation}",
+            help="Colunas obrigatórias: CENARIO_APR, CENARIO_HAZOP, BARREIRA, TAG e DESCRIPTION. SITE CODE, ID, FLOC, TC_LIST e AMEACA_OU_CONSEQUENCIA podem ficar em branco e viram pendência. O cenário pode ser escrito como 1.2 ou N1.2.")
     lista_sap = st.file_uploader("Lista SAP da unidade (XLSX, opcional): preenche DESCRIPTION e FLOC pela TAG", type=["xlsx"], key=f"bt_sap_{generation}",
         help="A mesma planilha usada no PROCV dos BowTies (aba com o código da unidade, ex.: UTE-CBT; colunas TAG, FLOC e DESCRIPTION, ou A = TAG, B = FLOC, C = DESCRIPTION).")
     pdf_apr_bytes = pdf_apr.getvalue() if pdf_apr else None
     pdf_hazop_bytes = pdf_hazop.getvalue() if pdf_hazop else None
     lista_bytes = lista_itens.getvalue() if lista_itens else None
-    st.download_button("Baixar modelo vazio da lista de elementos", data=empty_elements_template(),
-                       file_name="Modelo_lista_elementos_BowTie.xlsx",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    st.caption("Colunas da lista: CENARIO_APR, CENARIO_HAZOP, BARREIRA, TAG e DESCRIPTION. SITE CODE, ID, FLOC, TC_LIST e AMEACA_OU_CONSEQUENCIA podem ficar em branco e viram pendência. O cenário pode ser escrito como 1.2 ou N1.2; um elemento pode indicar APR, HAZOP ou ambos, mas a correlação precisa constar na matriz.")
+    pendencias = []
     if pdf_apr_bytes and pdf_hazop_bytes:
         if hashlib.sha256(pdf_apr_bytes).digest() == hashlib.sha256(pdf_hazop_bytes).digest():
             st.error("Documento repetido. Por favor, verifique os documentos.")
@@ -157,14 +154,9 @@ if area == "BowTies APR + HAZOP":
                     for origem, conjunto in (("APR", candidatos_apr), ("HAZOP", candidatos_hazop)) for c in conjunto
                 ]), width="stretch", hide_index=True)
             st.markdown("#### Relações APR x HAZOP")
-            st.caption("Baixe a planilha de relações, que já vem com os cenários IV/V destes PDFs, preencha as células amarelas e envie de volta. A matriz e os BowTies passam a usar as relações da planilha, sem precisar marcar nada na tela.")
             ids_apr = {c["ID"]: c for c in candidatos_apr}
-            st.download_button("Baixar planilha de relações para preencher (.xlsx)",
-                data=planilha_relacoes(candidatos_apr, candidatos_hazop, st.session_state.get("bt_links"), None, nome_projeto or "PROJETO", hazop_todos),
-                file_name=f"Relacoes_APR_HAZOP_{(nome_projeto or 'PROJETO').strip().replace(' ', '_')}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
             arquivo_rel = st.file_uploader("Planilha de relações preenchida (.xlsx)", type=["xlsx"], key=f"bt_rel_upload_{generation}",
-                help="Aceita a planilha de relações deste site, a matriz no formato da equipe (MATRIZ_BT_UTE_XXX, com as células de vínculo pintadas) ou uma planilha com as colunas Cenário HAZOP e Cenário APR.")
+                help="A matriz e os BowTies passam a usar as relações e os números de evento topo da planilha. Aceita a planilha de relações deste site, a matriz no formato da equipe (MATRIZ_BT_UTE_XXX, com as células de vínculo pintadas) ou uma planilha com as colunas Cenário HAZOP e Cenário APR.")
             rel_grupos = None
             rel_sig = ""
             if arquivo_rel is not None:
@@ -184,7 +176,7 @@ if area == "BowTies APR + HAZOP":
                     extras = [h for h in hazop_todos if h["ID"] not in ids_iv and rel_links.get(h["ID"])]
                     if extras:
                         candidatos_hazop = candidatos_hazop + extras
-                        st.info("Cenários do HAZOP ligados à APR sem severidade IV/V, incluídos pela planilha: " + ", ".join(h["ID"] for h in extras) + ".")
+                        pendencias.append("Cenários do HAZOP ligados à APR sem severidade IV/V, incluídos pela planilha: " + ", ".join(h["ID"] for h in extras) + ".")
                     if st.session_state.get("bt_rel_sig") != rel_sig + signature:
                         ids_hz_todos = {h["ID"] for h in hazop_todos}
                         for c in candidatos_apr:
@@ -194,8 +186,7 @@ if area == "BowTies APR + HAZOP":
                     total_rel = sum(len(v) for v in rel_links.values())
                     st.success(f"Planilha aplicada: {total_rel} relação(ões) em {sum(1 for v in rel_links.values() if v)} cenário(s) HAZOP"
                                + (f" e {len({v for k, v in rel_grupos.items() if not str(k).startswith('#') and v and v > 0})} evento(s) topo." if rel_grupos else "."))
-                    for aviso in avisos_rel:
-                        st.warning(aviso)
+                    pendencias += list(avisos_rel)
             # Relações na tela: parte-se do evento topo (cenário IV/V da APR) e escolhem-se os HAZOP ligados a ele.
             hz_por_id = {h["ID"]: h for h in hazop_todos}
             for h in candidatos_hazop:
@@ -210,13 +201,11 @@ if area == "BowTies APR + HAZOP":
 
             links_por_hazop = {}
             with st.expander("Conferir ou ajustar as relações na tela", expanded=arquivo_rel is None):
-                st.caption("Para cada evento topo da APR, escolha os cenários do HAZOP do mesmo nó e trecho cujo desvio leva a esse evento topo. "
-                           "Os HAZOP IV/V aparecem primeiro na lista; os demais também podem ser escolhidos. Um HAZOP pode se ligar a mais de uma APR. "
-                           "Se a ligação não estiver comprovada, deixe sem vínculo.")
                 for c in candidatos_apr:
                     widget_key = f"bt_linkapr_{signature[:8]}_{c['ID']}"
                     escolhidos = st.multiselect(f"APR {c['ID']} | {c.get('Sistema','')} | {c.get('Perigo','')}", opcoes_hz,
-                        format_func=_rotulo_hazop, key=widget_key)
+                        format_func=_rotulo_hazop, key=widget_key,
+                        help="Escolha os cenários do HAZOP do mesmo nó e trecho cujo desvio leva a este evento topo. Os HAZOP IV/V aparecem primeiro; um HAZOP pode se ligar a mais de uma APR. Sem comprovação, deixe sem vínculo.")
                     for hid in escolhidos:
                         links_por_hazop.setdefault(hid, []).append(c["ID"])
             ids_cand_hz = set(ids_iv_hz)
@@ -225,8 +214,7 @@ if area == "BowTies APR + HAZOP":
                 candidatos_hazop = candidatos_hazop + extras_tela
             links = {h["ID"]: links_por_hazop.get(h["ID"], []) for h in candidatos_hazop}
             st.session_state["bt_links"] = links
-            st.markdown("#### Eventos topo (um BowTie por número)")
-            st.caption("Cenários da APR com o mesmo número formam um único BowTie e ficam agrupados na linha 'Nº do Evento Topo/BT' da matriz. A sugestão inicial junta o mesmo nó e o mesmo perigo; ajuste o número quando precisar.")
+            st.markdown("#### Eventos topo (um BowTie por número)", help="Cenários da APR com o mesmo número formam um único BowTie e ficam agrupados na linha 'Nº do Evento Topo/BT' da matriz. A sugestão inicial junta o mesmo nó e o mesmo perigo; 0 = sem BowTie.")
             sugestao = agrupar_eventos_topo(candidatos_apr)
             if rel_grupos:
                 sugestao = {k: rel_grupos.get(k, v) for k, v in sugestao.items()}
@@ -264,11 +252,7 @@ if area == "BowTies APR + HAZOP":
                     st.error(erro_lista)
                     st.stop()
                 if aviso_lista:
-                    st.warning(aviso_lista)
-                if problems:
-                    st.warning(f"{len(problems)} aviso(s) sobre a lista. Linhas sem barreira ou cenário, ou sem TAG, DESCRIPTION e FLOC, não entram nos BowTies; elemento sem TAG entra com a TAG em branco; campos SAP em branco apenas ficam pendentes.")
-                    with st.expander("Ver pendências da lista"):
-                        for problem in problems:st.write(problem)
+                    pendencias.append(aviso_lista)
                 if st.button("Gerar matriz, BowTies e planilhas de carga em Excel", type="primary"):
                     try:
                         with st.spinner("Preparando os BowTies e registrando as pendências..."):
@@ -293,10 +277,13 @@ if area == "BowTies APR + HAZOP":
                             if carga_nome in archive.namelist():
                                 with c2:st.download_button("Baixar planilha de carga (.xlsx)",data=archive.read(carga_nome),
                                     file_name=Path(carga_nome).name,mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-                    if st.session_state["bt_issues"]:
-                        st.warning(f"{len(st.session_state['bt_issues'])} pendência(s) para conferência técnica.")
-                        with st.expander("Ver pendências"):
-                            for issue in st.session_state["bt_issues"]:st.write(issue)
+                    pendencias += st.session_state["bt_issues"]
+                else:
+                    pendencias += problems
+            if pendencias:
+                with st.expander(f"Pendências para conferência ({len(pendencias)})"):
+                    for item in pendencias:
+                        st.write(item)
     st.stop()
 
 if area == "HAZOP IV/V":
