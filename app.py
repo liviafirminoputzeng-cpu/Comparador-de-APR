@@ -269,7 +269,7 @@ if area == "BowTies APR + HAZOP":
                     st.warning(f"{len(problems)} aviso(s) sobre a lista. Linhas sem barreira ou cenário, ou sem TAG, DESCRIPTION e FLOC, não entram nos BowTies; elemento sem TAG entra com a TAG em branco; campos SAP em branco apenas ficam pendentes.")
                     with st.expander("Ver pendências da lista"):
                         for problem in problems:st.write(problem)
-                if st.button("Gerar matriz e BowTies em Excel", type="primary"):
+                if st.button("Gerar matriz, BowTies e planilhas de carga em Excel", type="primary"):
                     try:
                         with st.spinner("Preparando os BowTies e registrando as pendências..."):
                             pack, issues, _ = assemble(candidatos_apr,candidatos_hazop,links,elements,nome_projeto or "PROJETO",catalogo,grupos,rel_apr,rel_hazop,sap)
@@ -280,14 +280,19 @@ if area == "BowTies APR + HAZOP":
                         st.error("Não foi possível gerar os arquivos. Confira os dados informados.")
                         st.code(str(erro))
                 if st.session_state.get("bt_output_signature") == current_sig:
-                    st.download_button("Baixar todos os BowTies e a matriz (ZIP)", data=st.session_state["bt_output"],
+                    st.download_button("Baixar matriz, BowTies e planilhas de carga (ZIP)", data=st.session_state["bt_output"],
                         file_name="BowTies_APR_HAZOP.zip", mime="application/zip", type="primary")
                     with zipfile.ZipFile(io.BytesIO(st.session_state["bt_output"])) as archive:
                         options = [x for x in archive.namelist() if x.startswith("BowTies/") and x.endswith(".xlsm")]
                         if options:
                             selected=st.selectbox("Baixar um BowTie individual",options)
-                            st.download_button("Baixar Excel (.xlsm)",data=archive.read(selected),
+                            c1,c2=st.columns(2)
+                            with c1:st.download_button("Baixar BowTie (.xlsm)",data=archive.read(selected),
                                 file_name=Path(selected).name,mime="application/vnd.ms-excel.sheet.macroEnabled.12")
+                            carga_nome=f"Planilhas de carga/Planilha de carga - {Path(selected).stem}.xlsx"
+                            if carga_nome in archive.namelist():
+                                with c2:st.download_button("Baixar planilha de carga (.xlsx)",data=archive.read(carga_nome),
+                                    file_name=Path(carga_nome).name,mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                     if st.session_state["bt_issues"]:
                         st.warning(f"{len(st.session_state['bt_issues'])} pendência(s) para conferência técnica.")
                         with st.expander("Ver pendências"):

@@ -199,3 +199,33 @@ def test_apr_fora_do_catalogo_usa_o_pdf():
     assert [d for _, d in consequencias] == ["Presença de atmosfera asfixiante"]
     assert "Atuação espúria" in [d for _, d in ameacas] and "Atuação espúria solenóide 45CR-1A/2A" in [d for _, d in ameacas]
     assert any("copiadas do PDF" in n for n in notas)
+
+
+def test_planilha_de_carga_igual_ao_bowtie():
+    import zipfile
+    from io import BytesIO
+    from openpyxl import load_workbook
+    from bowtie_integrado import assemble
+    apr = [{"ID": "N1.2", "Nó": 1, "Sistema": "Sistema de Gás Natural", "Perigo": "Grande vazamento de gás",
+            "Causas": "- Ruptura da tubulação", "Possíveis efeitos": "- Jato de fogo", "Cenário": 2}]
+    elementos = [{"LINHA": 2, "CENARIO_APR": "N1.2", "CENARIO_HAZOP": "", "BARREIRA": "B1", "SITE CODE": "", "ID": "",
+                  "TAG": "FT-100", "DESCRIPTION": "FILTRO", "FLOC": "AAA.BBB", "TC_LIST": "A1", "SYSTEM": "",
+                  "INSTRUMENT": "", "ALARM": "", "OBSERVACOES": "", "REFERENCIAS": ""},
+                 {"LINHA": 3, "CENARIO_APR": "N1.2", "CENARIO_HAZOP": "", "BARREIRA": "B9", "SITE CODE": "", "ID": "",
+                  "TAG": "", "DESCRIPTION": "SIRENE AUDIO VISUAL", "FLOC": "CCC.DDD", "TC_LIST": "C1", "SYSTEM": "",
+                  "INSTRUMENT": "", "ALARM": "", "OBSERVACOES": "", "REFERENCIAS": ""}]
+    pack, issues, _ = assemble(apr, [], {}, elementos, "UTE-XXX", None, {"N1.2": 1})
+    z = zipfile.ZipFile(BytesIO(pack))
+    nomes = z.namelist()
+    assert not [n for n in nomes if n.endswith(".pdf")]
+    carga = [n for n in nomes if n.startswith("Planilhas de carga/")]
+    assert carga == ["Planilhas de carga/Planilha de carga - Evento topo #01_BT-UTE-XXX-001.xlsx"]
+    wb = load_workbook(BytesIO(z.read(carga[0])))
+    assert wb.sheetnames == ["DEF", "DATA"]
+    d = [list(r) for r in wb["DEF"].iter_rows(values_only=True)]
+    assert d[0] == ["SITE_CODE", "AREA CODE", "ID", "TYPE", "CODE", "DESCR"]
+    assert [r[3] for r in d[1:]] == ["HAZARD:", "TOP EVENT:", "THREAT:", "CONSEQUENCE:"]
+    data = [list(r) for r in wb["DATA"].iter_rows(values_only=True)]
+    assert data[1] == ["UTE-XXX", "NO AREA", 1, "B1", "FT-100", "FILTRO", "AAA.BBB", "A1"]
+    assert data[2][3:] == ["B9", None, "SIRENE AUDIO VISUAL", "CCC.DDD", "C1"]
+    assert all(ws.freeze_panes is None and not ws.merged_cells.ranges for ws in wb)

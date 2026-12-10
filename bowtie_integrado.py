@@ -1173,6 +1173,75 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
     return buf.getvalue(), rot_a, rot_c, elements
 
 
+
+def planilha_carga(bowtie_bytes):
+    """Planilha de carga de um BowTie gerado: abas DEF e DATA, no formato das planilhas de carga da equipe.
+
+    DEF repete o bloco V:Z da aba BT (HAZARD, TOP EVENT, THREAT, CONSEQUENCE) com AREA CODE = NO AREA.
+    DATA tem uma linha por elemento das abas B1 a B10 (TAG, DESCRIPTION, FLOC e TC_LIST como estão no BowTie).
+    Tudo é lido do próprio BowTie, para a carga ficar igual a ele.
+    """
+    from openpyxl.styles import Border, Side
+    wb_bt = load_workbook(BytesIO(bowtie_bytes), keep_vba=True)
+    bt = wb_bt["BT"]
+    linha_cab = next((r for r in range(1, 30) if str(bt.cell(r, 22).value or "").strip().upper() == "SITE_CODE"), 3)
+    def_linhas = []
+    for r in range(linha_cab + 1, bt.max_row + 1):
+        site, ident, tipo, cod, descr = (bt.cell(r, c).value for c in range(22, 27))
+        if not tipo:
+            if def_linhas:
+                break
+            continue
+        def_linhas.append((site, ident, tipo, cod, descr))
+    site_bt = def_linhas[0][0] if def_linhas else ""
+    id_bt = def_linhas[0][1] if def_linhas else None
+    try:
+        id_bt = int(float(id_bt))
+    except (TypeError, ValueError):
+        pass
+    data_linhas = []
+    for nome_b in (f"B{i}" for i in range(1, 11)):
+        if nome_b not in wb_bt.sheetnames:
+            continue
+        ws = wb_bt[nome_b]
+        cab = {str(c.value or "").strip().upper(): c.column for c in ws[1]}
+        col = lambda nome, padrao: cab.get(nome, padrao)
+        for r in range(2, ws.max_row + 1):
+            tag, descr, floc, tc = (ws.cell(r, col(n, p)).value for n, p in (("TAG", 5), ("DESCRIPTION", 6), ("FLOC", 9), ("TC_LIST", 10)))
+            if not any(v not in (None, "") for v in (tag, descr, floc)):
+                continue
+            data_linhas.append((site_bt, id_bt, nome_b, tag, descr, floc, tc))
+
+    wb = Workbook()
+    fino = Side(style="thin")
+    borda = Border(left=fino, right=fino, top=fino, bottom=fino)
+    fonte = Font(name="Calibri", size=11)
+    centro = Alignment(horizontal="center", vertical="center")
+    def montar(ws, cabecalho, linhas, larguras, col_id):
+        ws.append(cabecalho)
+        for linha in linhas:
+            ws.append(list(linha))
+        for row in ws.iter_rows(min_row=1, max_row=len(linhas) + 1, max_col=len(cabecalho)):
+            for c in row:
+                c.font, c.border, c.alignment = fonte, borda, centro
+        for r in range(2, len(linhas) + 2):
+            ws.cell(r, col_id).number_format = "0"
+        for letra, largura in larguras.items():
+            ws.column_dimensions[letra].width = largura
+        ws.freeze_panes = None
+    ws_def = wb.active
+    ws_def.title = "DEF"
+    montar(ws_def, ["SITE_CODE", "AREA CODE", "ID", "TYPE", "CODE", "DESCR"],
+           [(site, "NO AREA", id_bt, tipo, cod, descr) for site, _, tipo, cod, descr in def_linhas],
+           {"A": 12, "B": 12, "C": 6, "D": 15, "E": 8, "F": 120}, 3)
+    ws_data = wb.create_sheet("DATA")
+    montar(ws_data, ["SITE_CODE", "AREA CODE", "ID", "BARRIER_DESC", "TAG", "DESCRIPTION", "FLOC", "TC_LIST"],
+           [(site, "NO AREA", ident, barreira, tag, descr, floc, tc) for site, ident, barreira, tag, descr, floc, tc in data_linhas],
+           {"A": 12, "B": 12, "C": 6, "D": 15, "E": 30, "F": 66, "G": 32, "H": 22}, 3)
+    out = BytesIO()
+    wb.save(out)
+    return out.getvalue(), len(def_linhas), len(data_linhas)
+
 def verificar_pacote(dados):
     """Confere se todo relacionamento interno do arquivo aponta para uma parte existente."""
     import posixpath
@@ -1258,8 +1327,21 @@ def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=Non
             faltando=verificar_pacote(excel)
             if faltando: raise ValueError(f"{arquivo}: arquivo Excel com parte interna ausente ({faltando[0]}).")
             archive.writestr(f"BowTies/{arquivo}.xlsm",excel)
+            carga, n_def, n_data = planilha_carga(excel)
+            archive.writestr(f"Planilhas de carga/Planilha de carga - {arquivo}.xlsx", carga)
+            if not n_data:
+                local.append(f"{nome}: planilha de carga sem elementos na aba DATA (BowTie sem barreiras).")
             issues.extend(local)
-        proximo=max(list(eventos)+[int(v) for k,v in grupos.items() if k in hazop_ids and v],default=0)
+        num_apr={a["ID"]:n for n,aprs_n in eventos.items() for a in aprs_n}
+        for h in hazop_candidates:
+            ligadas=links.get(h["ID"]) or []
+            if not ligadas or h["ID"] not in grupos or grupos[h["ID"]] in (None,""):
+                continue
+            destino=sorted({num_apr[a] for a in ligadas if a in num_apr})
+            if int(grupos[h["ID"]] or 0) not in destino:
+                nomes=", ".join(nome_evento_topo(n,project) for n in destino) or "nenhum BowTie (APR sem BowTie)"
+                issues.append(f"HAZOP {h['ID']}: está ligado à APR {', '.join(ligadas)} e segue {nomes}; o nº {int(grupos[h['ID']] or 0)} informado na aba EVENTOS_TOPO foi ignorado.")
+        proximo=max(list(eventos)+[int(v) for k,v in grupos.items() if k in hazop_ids and v and not links.get(k)],default=0)
         so_hazop={}
         for h in hazop_candidates:
             if links.get(h["ID"]):continue
@@ -1286,6 +1368,10 @@ def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=Non
             faltando=verificar_pacote(excel)
             if faltando: raise ValueError(f"{arquivo}: arquivo Excel com parte interna ausente ({faltando[0]}).")
             archive.writestr(f"BowTies/{arquivo}.xlsm",excel)
+            carga, n_def, n_data = planilha_carga(excel)
+            archive.writestr(f"Planilhas de carga/Planilha de carga - {arquivo}.xlsx", carga)
+            if not n_data:
+                local.append(f"{nome}: planilha de carga sem elementos na aba DATA (BowTie sem barreiras).")
             issues.extend(local)
         for a in apr_candidates:
             if a["ID"] in grupos and int(grupos[a["ID"]] or 0)<=0:
