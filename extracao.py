@@ -239,6 +239,15 @@ def _cabecalho_apr(texto):
         if tem_situacao and len(linha) >= 8 and not re.match(
             r"^(?:atividade|processo|relat[oó]rio|aprova[cç][aã]o|data|trecho)", linha, re.I
         ):
+            # Formato "1.2 - Gás natural para o TGG  Situação do Estudo" (rótulo "Nó:" na
+            # linha seguinte), como no HAZOP da UTE-CBT: o número antes do hífen é o nó.
+            # Também "NÓ 4.1 Turbina a Gás ..." e "4.2 Turbina gás e vapor ..." (HAZOP da UTE-TBA).
+            numerado = re.match(r"^(N[OÓoó]\s+)?(\d+(?:\.\d+)*)\s+([-–]\s+)?(\S.+)$", linha)
+            if numerado and not (numerado.group(1) or numerado.group(3) or "." in numerado.group(2)):
+                numerado = None
+            if numerado:
+                numero, titulo = numerado.group(2), numerado.group(4).strip()
+                return (int(numero) if numero.isdigit() else numero), titulo
             return None, linha
     return None, ""
 
