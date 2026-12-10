@@ -155,11 +155,15 @@ if area == "BowTies APR + HAZOP":
                 ]), width="stretch", hide_index=True)
             st.markdown("#### Cenários IV/V e relações")
             ids_apr = {c["ID"]: c for c in candidatos_apr}
+            try:
+                catalogo_dl = parse_catalogo(lista_bytes) if lista_bytes else None
+            except Exception:
+                catalogo_dl = None
             st.download_button("Baixar planilha de cenários IV/V (.xlsx)",
-                data=planilha_relacoes(candidatos_apr, candidatos_hazop, None, None, nome_projeto or "PROJETO", hazop_todos),
+                data=planilha_relacoes(candidatos_apr, candidatos_hazop, None, None, nome_projeto or "PROJETO", hazop_todos, catalogo_dl),
                 file_name=f"Relacoes_APR_HAZOP_{(nome_projeto or 'PROJETO').strip().replace(' ', '_')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                help="Traz todos os cenários IV/V da APR e do HAZOP no formato da planilha de relações. Apague os que não terão BowTie, ligue os HAZOP às APR, numere os eventos topo e marque com 'não' as ameaças e consequências que não entram; depois envie a planilha corrigida no campo abaixo.")
+                help="Traz todos os cenários IV/V da APR e do HAZOP no formato da planilha de relações. Apague os que não terão BowTie, ligue os HAZOP às APR, numere os eventos topo e marque com 'sim' ou 'não' cada ameaça e consequência; depois envie a planilha corrigida no campo abaixo. Envie a lista de elementos antes de baixar: a aba AMEACAS_CONSEQUENCIAS passa a trazer também os itens da lista e a marcação inicial segue o que a lista tem.")
             arquivo_rel = st.file_uploader("Planilha de relações corrigida (.xlsx)", type=["xlsx"], key=f"bt_rel_upload_{generation}",
                 help="Obrigatória para gerar a matriz e os BowTies. Só os cenários que ficaram na planilha entram; os apagados ficam sem BowTie e fora da matriz. Aceita a planilha de relações deste site, a matriz no formato da equipe (MATRIZ_BT_UTE_XXX, com as células de vínculo pintadas) ou uma planilha com as colunas Cenário HAZOP e Cenário APR.")
             rel_grupos = None
