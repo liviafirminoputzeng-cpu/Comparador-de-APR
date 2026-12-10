@@ -23,7 +23,7 @@ from hazop import extrair_hazop, severidade_iv_v
 from analise_export import excel_hazop, excel_matriz_apr
 from bowtie_integrado import (
     agrupar_eventos_topo, assemble, empty_elements_template, excel_matriz_bt, ler_planilha_relacoes, nome_evento_topo, parse_catalogo, parse_elements,
-    PlanilhaDeOutroEstudo, conferir_cenarios_lista, ler_sap, planilha_relacoes,
+    PlanilhaDeOutroEstudo, cenarios_da_planilha, conferir_cenarios_lista, ler_sap, planilha_relacoes,
 )
 
 
@@ -153,12 +153,20 @@ if area == "BowTies APR + HAZOP":
                      "Página": c.get("Página PDF")}
                     for origem, conjunto in (("APR", candidatos_apr), ("HAZOP", candidatos_hazop)) for c in conjunto
                 ]), width="stretch", hide_index=True)
-            st.markdown("#### Relações APR x HAZOP")
+            st.markdown("#### Cenários IV/V e relações")
             ids_apr = {c["ID"]: c for c in candidatos_apr}
-            arquivo_rel = st.file_uploader("Planilha de relações preenchida (.xlsx)", type=["xlsx"], key=f"bt_rel_upload_{generation}",
-                help="A matriz e os BowTies passam a usar as relações e os números de evento topo da planilha. Aceita a planilha de relações deste site, a matriz no formato da equipe (MATRIZ_BT_UTE_XXX, com as células de vínculo pintadas) ou uma planilha com as colunas Cenário HAZOP e Cenário APR.")
+            st.download_button("Baixar planilha de cenários IV/V (.xlsx)",
+                data=planilha_relacoes(candidatos_apr, candidatos_hazop, None, None, nome_projeto or "PROJETO", hazop_todos),
+                file_name=f"Relacoes_APR_HAZOP_{(nome_projeto or 'PROJETO').strip().replace(' ', '_')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                help="Traz todos os cenários IV/V da APR e do HAZOP no formato da planilha de relações. Apague os que não terão BowTie, ligue os HAZOP às APR e numere os eventos topo; depois envie a planilha corrigida no campo abaixo.")
+            arquivo_rel = st.file_uploader("Planilha de relações corrigida (.xlsx)", type=["xlsx"], key=f"bt_rel_upload_{generation}",
+                help="Obrigatória para gerar a matriz e os BowTies. Só os cenários que ficaram na planilha entram; os apagados ficam sem BowTie e fora da matriz. Aceita a planilha de relações deste site, a matriz no formato da equipe (MATRIZ_BT_UTE_XXX, com as células de vínculo pintadas) ou uma planilha com as colunas Cenário HAZOP e Cenário APR.")
             rel_grupos = None
             rel_sig = ""
+            fora_apr, fora_hz = [], []
+            if arquivo_rel is None:
+                st.stop()
             if arquivo_rel is not None:
                 rel_sig = hashlib.sha256(arquivo_rel.getvalue()).hexdigest()
                 try:
@@ -170,6 +178,21 @@ if area == "BowTies APR + HAZOP":
                     st.error("Não foi possível ler a planilha de relações. Confira se as abas e os cabeçalhos são os da planilha baixada.")
                     st.code(str(erro))
                     rel_links, avisos_rel, rel_sig = None, [], ""
+                if rel_links is None:
+                    st.stop()
+                mantidos = cenarios_da_planilha(arquivo_rel.getvalue(), list(ids_apr), [h["ID"] for h in hazop_todos])
+                if mantidos is not None:
+                    apr_ok, hazop_ok = mantidos
+                    fora_apr = [c["ID"] for c in candidatos_apr if c["ID"] not in apr_ok]
+                    fora_hz = [h["ID"] for h in candidatos_hazop if h["ID"] not in hazop_ok and not rel_links.get(h["ID"])]
+                    candidatos_apr = [c for c in candidatos_apr if c["ID"] in apr_ok]
+                    candidatos_hazop = [h for h in candidatos_hazop if h["ID"] not in set(fora_hz)]
+                    if fora_apr or fora_hz:
+                        pendencias.append("Cenários IV/V fora da planilha corrigida (sem BowTie e fora da matriz): "
+                                          + "; ".join(x for x in (f"APR {', '.join(fora_apr)}" if fora_apr else "", f"HAZOP {', '.join(fora_hz)}" if fora_hz else "") if x) + ".")
+                    if not candidatos_apr and not candidatos_hazop:
+                        st.error("Nenhum cenário ficou na planilha corrigida.")
+                        st.stop()
                 if rel_links is not None:
                     # HAZOP ligado à APR entra mesmo sem severidade IV/V (como na matriz da equipe).
                     ids_iv = {h["ID"] for h in candidatos_hazop}
@@ -246,6 +269,12 @@ if area == "BowTies APR + HAZOP":
                     st.error("A lista de elementos não pôde ser lida.")
                     st.code(str(erro))
                     st.stop()
+                if fora_apr or fora_hz:
+                    sem_bt = [e for e in elements if e.get("CENARIO_APR") in fora_apr or (not e.get("CENARIO_APR") and e.get("CENARIO_HAZOP") in fora_hz)]
+                    if sem_bt:
+                        ids_sem = {id(e) for e in sem_bt}
+                        elements = [e for e in elements if id(e) not in ids_sem]
+                        pendencias.append(f"{len(sem_bt)} elemento(s) da lista são de cenários fora da planilha corrigida e não entraram nos BowTies.")
                 st.write(f"**{len(elements)}** elementos lidos da lista.")
                 erro_lista, aviso_lista = conferir_cenarios_lista(elements, [c["ID"] for c in candidatos_apr], [h["ID"] for h in candidatos_hazop])
                 if erro_lista:

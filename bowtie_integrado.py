@@ -26,6 +26,7 @@ from bowtie_excel import _itens
 
 
 TEMPLATE = Path(__file__).resolve().parent / "assets" / "modelo_bowtie_integrado.xlsm"
+SM1_DESCRICAO = "PLANO DE RESPOSTA À EMERGÊNCIA"
 COLUMNS = ("CENARIO_APR", "CENARIO_HAZOP", "BARREIRA", "SITE CODE", "ID", "TAG", "DESCRIPTION", "FLOC", "TC_LIST", "AMEACA_OU_CONSEQUENCIA",
            "SYSTEM", "INSTRUMENT", "ALARM", "OBSERVACOES", "REFERENCIAS")
 ALIASES = {
@@ -643,12 +644,13 @@ def planilha_relacoes(apr_candidates, hazop_candidates, links=None, grupos=None,
         ("Projeto", codigo_projeto(project)),
         ("", None),
         ("Como preencher", None),
-        ("1", "Aba RELACOES: em cada linha, escolha o CENARIO_HAZOP e o CENARIO_APR ligados (células amarelas). Um HAZOP ligado a duas APR ocupa duas linhas. HAZOP sem ligação: deixe CENARIO_APR em branco. O CENARIO_HAZOP ligado à APR pode ser de qualquer severidade: a aba CENARIOS traz os IV/V primeiro e, abaixo, os demais cenários do HAZOP."),
-        ("2", "Aba EVENTOS_TOPO: informe o nº do evento topo (célula amarela). Cenários com o mesmo número formam um único BowTie; 0 = cenário sem BowTie. Para o HAZOP, o número só vale quando ele não está ligado a nenhuma APR (BowTie só de HAZOP); HAZOP ligado segue o BowTie da APR."),
-        ("3", "As colunas brancas (desvio, causa, perigo, nome do BowTie) são fórmulas de conferência e se preenchem sozinhas. TEXTO_DO_EVENTO_TOPO é opcional: preencha em uma linha do grupo para fixar o texto da célula I6 da aba BT; em branco, o site monta pelo perigo da APR."),
-        ("4", "Envie esta planilha no site, no campo 'Planilha de relações'. A matriz e os BowTies passam a usar estas relações."),
+        ("1", "A planilha vem com todos os cenários IV/V da APR e do HAZOP. Apague as linhas dos cenários que não terão BowTie, nas abas RELACOES e EVENTOS_TOPO: cenário apagado fica sem BowTie e fora da matriz."),
+        ("2", "Aba RELACOES: em cada linha, informe o CENARIO_APR e o CENARIO_HAZOP ligados (células amarelas). Um HAZOP ligado a duas APR ocupa duas linhas; uma APR com dois HAZOP também. APR sem HAZOP: deixe CENARIO_HAZOP em branco. O CENARIO_HAZOP ligado à APR pode ser de qualquer severidade: a aba CENARIOS traz os IV/V primeiro e, abaixo, os demais cenários do HAZOP."),
+        ("3", "Aba EVENTOS_TOPO: informe o nº do evento topo (célula amarela). Cenários com o mesmo número formam um único BowTie; 0 = cenário que fica na matriz, mas sem BowTie. Para o HAZOP, o número só vale quando ele não está ligado a nenhuma APR (BowTie só de HAZOP); HAZOP ligado segue o BowTie da APR."),
+        ("4", "As colunas brancas (desvio, causa, perigo, nome do BowTie) são fórmulas de conferência e se preenchem sozinhas. TEXTO_DO_EVENTO_TOPO é opcional: preencha em uma linha do grupo para fixar o texto da célula I6 da aba BT; em branco, o site monta pelo perigo da APR."),
+        ("5", "Envie a planilha corrigida no site, no campo 'Planilha de relações corrigida'. A matriz e os BowTies passam a usar só os cenários e as relações desta planilha."),
         ("", None),
-        ("Exemplo", "RELACOES: CENARIO_HAZOP = N1.1 e CENARIO_APR = N1.2. EVENTOS_TOPO: N1.2 = 1 e N1.3 = 1 formam o Evento Topo #01; N9.2 = 0 fica sem BowTie; HAZOP N2.6.7 e N2.6.8 = 7 formam um BowTie só de HAZOP."),
+        ("Exemplo", "RELACOES: CENARIO_APR = N1.2 e CENARIO_HAZOP = N1.1. EVENTOS_TOPO: N1.2 = 1 e N1.3 = 1 formam o Evento Topo #01; N9.2 = 0 fica sem BowTie; HAZOP N2.6.7 e N2.6.8 = 7 formam um BowTie só de HAZOP."),
     ]
     for linha in texto:
         ins.append(list(linha))
@@ -676,21 +678,21 @@ def planilha_relacoes(apr_candidates, hazop_candidates, links=None, grupos=None,
     lista_apr = f"CENARIOS!$A$2:$A${fim_a}"; lista_hz = f"CENARIOS!$G$2:$G${fim_h}"
 
     rel = wb.create_sheet("RELACOES", 1)
-    cabecalho(rel, ["CENARIO_HAZOP", "DESVIO_HAZOP", "CAUSA_HAZOP", "CENARIO_APR", "PERIGO_APR", "OBSERVACAO"], [16, 24, 60, 16, 45, 40])
-    linhas = []
-    for h in hazop_lista:
-        if h["ID"] not in ids_iv and not links.get(h["ID"]):
-            continue
-        ligados = links.get(h["ID"]) or [""]
-        linhas += [(h["ID"], a) for a in ligados]
+    cabecalho(rel, ["CENARIO_APR", "PERIGO_APR", "CENARIO_HAZOP", "DESVIO_HAZOP", "CAUSA_HAZOP", "OBSERVACAO"], [16, 34, 16, 24, 45, 60])
+    # Vínculos primeiro; depois cada APR IV/V sem HAZOP e cada HAZOP IV/V sem APR, para a equipe
+    # completar ou apagar.
+    linhas = [(a, h["ID"]) for h in hazop_lista for a in (links.get(h["ID"]) or [])]
+    ligadas = {a for a, _ in linhas}
+    linhas += [(a["ID"], "") for a in apr_candidates if a["ID"] not in ligadas]
+    linhas += [("", h["ID"]) for h in hazop_candidates if not links.get(h["ID"])]
     total = max(LINHAS_RELACOES, len(linhas) + 50)
     for r in range(2, total + 2):
-        h, a = linhas[r - 2] if r - 2 < len(linhas) else ("", "")
-        rel[f"A{r}"] = h or None; rel[f"D{r}"] = a or None
-        rel[f"B{r}"] = f'=IF($A{r}="","",IFERROR(INDEX(CENARIOS!$J:$J,MATCH($A{r},CENARIOS!$G:$G,0)),"cenário não existe no HAZOP"))'
-        rel[f"C{r}"] = f'=IF($A{r}="","",IFERROR(INDEX(CENARIOS!$K:$K,MATCH($A{r},CENARIOS!$G:$G,0)),""))'
-        rel[f"E{r}"] = f'=IF($D{r}="","",IFERROR(INDEX(CENARIOS!$D:$D,MATCH($D{r},CENARIOS!$A:$A,0)),"cenário não é IV/V"))'
-        for col in "AD":
+        a, h = linhas[r - 2] if r - 2 < len(linhas) else ("", "")
+        rel[f"A{r}"] = a or None; rel[f"C{r}"] = h or None
+        rel[f"B{r}"] = f'=IF($A{r}="","",IFERROR(INDEX(CENARIOS!$D:$D,MATCH($A{r},CENARIOS!$A:$A,0)),"cenário não é IV/V"))'
+        rel[f"D{r}"] = f'=IF($C{r}="","",IFERROR(INDEX(CENARIOS!$J:$J,MATCH($C{r},CENARIOS!$G:$G,0)),"cenário não existe no HAZOP"))'
+        rel[f"E{r}"] = f'=IF($C{r}="","",IFERROR(INDEX(CENARIOS!$K:$K,MATCH($C{r},CENARIOS!$G:$G,0)),""))'
+        for col in "AC":
             rel[f"{col}{r}"].fill = amarelo; rel[f"{col}{r}"].number_format = "@"
         rel[f"F{r}"].fill = amarelo
         for col in "ABCDEF":
@@ -698,9 +700,9 @@ def planilha_relacoes(apr_candidates, hazop_candidates, links=None, grupos=None,
     dv_h = DataValidation(type="list", formula1=f"={lista_hz}", allow_blank=True, showErrorMessage=False)
     dv_a = DataValidation(type="list", formula1=f"={lista_apr}", allow_blank=True, showErrorMessage=False)
     rel.add_data_validation(dv_h); rel.add_data_validation(dv_a)
-    dv_h.add(f"A2:A{total + 1}"); dv_a.add(f"D2:D{total + 1}")
+    dv_a.add(f"A2:A{total + 1}"); dv_h.add(f"C2:C{total + 1}")
     rel.auto_filter.ref = f"A1:F{total + 1}"
-    rel["D1"].comment = Comment("Cenário da APR ligado ao desvio do HAZOP. Em branco = sem ligação.", "Site")
+    rel["A1"].comment = Comment("Cenário da APR (evento topo IV/V). Em branco = HAZOP sem ligação.", "Site")
 
     eve = wb.create_sheet("EVENTOS_TOPO", 2)
     cabecalho(eve, ["CENARIO", "FONTE", "PERIGO_OU_DESVIO", "EVENTO_TOPO_N", "NOME_DO_BOWTIE", "TEXTO_DO_EVENTO_TOPO (opcional)"], [14, 9, 50, 16, 46, 60])
@@ -722,7 +724,7 @@ def planilha_relacoes(apr_candidates, hazop_candidates, links=None, grupos=None,
             eve[f"E{r}"] = f'=IF($D{r}="","",IF($D{r}=0,"SEM BOWTIE","Evento Topo #"&TEXT($D{r},"00")&"_BT-"&INSTRUCOES!$B$2&"-"&TEXT($D{r},"000")))'
         else:
             eve[f"C{r}"] = f'=IFERROR(INDEX(CENARIOS!$J:$J,MATCH($A{r},CENARIOS!$G:$G,0)),"")'
-            eve[f"E{r}"] = (f'=IF(COUNTIFS(RELACOES!$A:$A,$A{r},RELACOES!$D:$D,"<>")>0,"VINCULADO À APR (segue o BowTie da APR)",'
+            eve[f"E{r}"] = (f'=IF(COUNTIFS(RELACOES!$C:$C,$A{r},RELACOES!$A:$A,"<>")>0,"VINCULADO À APR (segue o BowTie da APR)",'
                             f'IF($D{r}="","",IF($D{r}=0,"SEM BOWTIE","Evento Topo #"&TEXT($D{r},"00")&"_BT-"&INSTRUCOES!$B$2&"-"&TEXT($D{r},"000"))))')
         if n and n > 0 and grupos.get(f"#TOPO{n}") and n not in textos_usados:
             eve[f"F{r}"] = grupos[f"#TOPO{n}"]; textos_usados.add(n)
@@ -732,6 +734,11 @@ def planilha_relacoes(apr_candidates, hazop_candidates, links=None, grupos=None,
             eve[f"{col}{r}"].font = normal; eve[f"{col}{r}"].alignment = topo
     dv_n = DataValidation(type="whole", operator="between", formula1="0", formula2="999", allow_blank=True)
     eve.add_data_validation(dv_n); dv_n.add(f"D2:D{max(2, len(linhas_ev) + 1)}")
+    for ws in wb:
+        ws.sheet_state = "visible" if ws.title in ("RELACOES", "EVENTOS_TOPO") else "hidden"
+        ws.sheet_view.tabSelected = ws.title == "RELACOES"
+        ws.freeze_panes = None
+    wb.active = wb.sheetnames.index("RELACOES")
     buf = BytesIO(); wb.save(buf); return buf.getvalue()
 
 
@@ -809,7 +816,7 @@ def ler_planilha_relacoes(data, apr_ids, hazop_ids, apr_candidates=None):
         if not h and not a:
             continue
         if not h:
-            avisos.append(f"RELACOES, linha {n}: falta o CENARIO_HAZOP."); continue
+            continue
         if h not in hazop_ids:
             fora.append(f"{h} (linha {n})"); continue
         if not a:
@@ -847,6 +854,40 @@ def ler_planilha_relacoes(data, apr_ids, hazop_ids, apr_candidates=None):
             except ValueError:
                 avisos.append(f"EVENTOS_TOPO, linha {n}: número '{num}' inválido para {cid}.")
     return {h: v for h, v in links.items()}, grupos, avisos
+
+
+def cenarios_da_planilha(data, apr_ids, hazop_ids):
+    """Cenários que ficaram na planilha de relações corrigida (os demais ficam sem BowTie e fora da matriz).
+
+    APR: listada na aba EVENTOS_TOPO ou na coluna CENARIO_APR da aba RELACOES.
+    HAZOP: listado na aba EVENTOS_TOPO ou ligado a uma APR na aba RELACOES.
+    Devolve (apr, hazop) ou None quando a planilha não tem a aba EVENTOS_TOPO (matriz da equipe
+    ou planilha só de colunas APR/HAZOP), caso em que todos os cenários IV/V continuam.
+    """
+    apr_ids, hazop_ids = set(apr_ids), set(hazop_ids)
+    wb = load_workbook(BytesIO(data), data_only=True)
+    if "EVENTOS_TOPO" not in wb.sheetnames or "RELACOES" not in wb.sheetnames:
+        return None
+    apr, hazop = set(), set()
+    ws = wb["EVENTOS_TOPO"]
+    linhas = ws.iter_rows(values_only=True)
+    cab = [re.sub(r"[^A-Z]", "", _key(v)) for v in next(linhas, ())]
+    ic = next((i for i, c in enumerate(cab) if c in ("CENARIO", "CENARIOAPR")), 0)
+    for linha in linhas:
+        cid = _celula_cenario(linha[ic]) if linha and len(linha) > ic else ""
+        if cid in apr_ids: apr.add(cid)
+        elif cid in hazop_ids: hazop.add(cid)
+    ws = wb["RELACOES"]
+    linhas = ws.iter_rows(values_only=True)
+    cab = [re.sub(r"[^A-Z]", "", _key(v)) for v in next(linhas, ())]
+    ia, ih = cab.index("CENARIOAPR"), cab.index("CENARIOHAZOP")
+    for linha in linhas:
+        a = _celula_cenario(linha[ia]) if len(linha) > ia else ""
+        h = _celula_cenario(linha[ih]) if len(linha) > ih else ""
+        if a in apr_ids:
+            apr.add(a)
+            if h in hazop_ids: hazop.add(h)
+    return apr, hazop
 
 
 def _sheet_cell(ws, coord, value):
@@ -1081,6 +1122,17 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
             if not base.get(campo) and e.get(campo):
                 base[campo] = e[campo]
     elements = list(unicos.values())
+    # BowTie só de HAZOP sem nenhuma barreira mitigadora (B6 a B10) aplicada às consequências:
+    # entra o SM1 (plano de resposta à emergência) na B9, com todas as consequências no TC_LIST.
+    cods_c = [cod for cod, _ in consequencias]
+    tem_mitigadora = any(int(e["BARREIRA"][1:]) >= 6 and set(re.split(r"[\s,;]+", _key(e.get("TC_LIST", "")))) & set(cods_c)
+                         for e in elements if str(e.get("BARREIRA", "")).upper() in {f"B{i}" for i in range(6, 11)})
+    if not aprs and cods_c and not tem_mitigadora:
+        sm1 = {campo: "" for campo in COLUMNS}
+        sm1.update({"BARREIRA": "B9", "TAG": "SM1", "DESCRIPTION": SM1_DESCRICAO, "TC_LIST": ", ".join(cods_c), "LINHA": "-",
+                    "CENARIO_HAZOP": linked_hazop[0]["ID"] if linked_hazop else ""})
+        elements.append(sm1)
+        issue_list.append(f"{ref}: BowTie só de HAZOP sem barreira mitigadora na lista; incluído SM1 ({SM1_DESCRICAO}) na aba B9 com {', '.join(cods_c)} no TC_LIST. FLOC em branco (procedimento).")
     por_barreira = defaultdict(list)
     for e in elements:
         por_barreira[e["BARREIRA"]].append(e)
