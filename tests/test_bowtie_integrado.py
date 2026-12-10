@@ -229,3 +229,147 @@ def test_planilha_de_carga_igual_ao_bowtie():
     assert data[1] == ["UTE-XXX", "NO AREA", 1, "B1", "FT-100", "FILTRO", "AAA.BBB", "A1"]
     assert data[2][3:] == ["B9", None, "SIRENE AUDIO VISUAL", "CCC.DDD", "C1"]
     assert all(ws.freeze_panes is None and not ws.merged_cells.ranges for ws in wb)
+
+
+def test_hazop_sem_mitigadora_recebe_sm1():
+    import io, zipfile
+    from bowtie_integrado import assemble
+    from openpyxl import load_workbook
+    h = {"ID": "N5.2", "Nó": 5, "Sistema": "ARREFECIMENTO", "Desvio": "Sem fluxo", "Causa": "Falha nos exaustores",
+         "Consequência": "- Perda de geração\n- Formação de atmosfera explosiva", "Detecção e salvaguardas": "", "Sev S": "IV"}
+    elementos = [{"CENARIO_APR": "", "CENARIO_HAZOP": "N5.2", "BARREIRA": "B3", "SITE CODE": "UTE-X", "ID": "12", "TAG": "PDT1426",
+                  "DESCRIPTION": "TRANSMISSOR", "FLOC": "X.1", "TC_LIST": "A1", "AMEACA_OU_CONSEQUENCIA": "", "LINHA": 2}]
+    pack, issues, _ = assemble([], [h], {"N5.2": []}, elementos, "UTE-X", None, {"N5.2": 12})
+    z = zipfile.ZipFile(io.BytesIO(pack))
+    wb = load_workbook(io.BytesIO(z.read([n for n in z.namelist() if n.endswith(".xlsm")][0])), keep_vba=True)
+    b9 = wb["B9"]
+    assert b9.sheet_state == "visible"
+    assert (b9["E2"].value, b9["F2"].value, b9["J2"].value) == ("SM1", "PLANO DE RESPOSTA À EMERGÊNCIA", "C1, C2")
+    assert any("SM1" in i for i in issues)
+
+
+def test_hazop_com_mitigadora_nao_recebe_sm1():
+    import io, zipfile
+    from bowtie_integrado import assemble
+    from openpyxl import load_workbook
+    h = {"ID": "N5.2", "Nó": 5, "Sistema": "ARREFECIMENTO", "Desvio": "Sem fluxo", "Causa": "Falha nos exaustores",
+         "Consequência": "- Formação de atmosfera explosiva", "Detecção e salvaguardas": "", "Sev S": "IV"}
+    elementos = [{"CENARIO_APR": "", "CENARIO_HAZOP": "N5.2", "BARREIRA": "B8", "SITE CODE": "UTE-X", "ID": "12", "TAG": "AD5020",
+                  "DESCRIPTION": "DETECTOR DE GAS", "FLOC": "X.2", "TC_LIST": "C1", "AMEACA_OU_CONSEQUENCIA": "", "LINHA": 2}]
+    pack, issues, _ = assemble([], [h], {"N5.2": []}, elementos, "UTE-X", None, {"N5.2": 12})
+    z = zipfile.ZipFile(io.BytesIO(pack))
+    wb = load_workbook(io.BytesIO(z.read([n for n in z.namelist() if n.endswith(".xlsm")][0])), keep_vba=True)
+    assert wb["B9"].sheet_state == "hidden"
+    assert not any("SM1" in i for i in issues)
+
+
+def test_planilha_de_cenarios_iv_v_e_cenarios_mantidos():
+    from openpyxl import load_workbook
+    from bowtie_integrado import planilha_relacoes, ler_planilha_relacoes, cenarios_da_planilha
+    aprs = [{"ID": "N1.2", "Nó": 1, "Sistema": "GÁS", "Perigo": "Grande vazamento", "Sev S": "IV"},
+            {"ID": "N2.2", "Nó": 2, "Sistema": "TURBINA", "Perigo": "Grande vazamento", "Sev S": "IV"}]
+    hz = [{"ID": "N5.2", "Nó": 5, "Sistema": "VENT", "Desvio": "Sem fluxo", "Causa": "Falha", "Sev S": "IV"},
+          {"ID": "N9.1", "Nó": 9, "Sistema": "X", "Desvio": "Pressão maior", "Causa": "Falha", "Sev S": "IV"}]
+    dados = planilha_relacoes(aprs, hz, None, None, "UTE-X", hz)
+    wb = load_workbook(BytesIO(dados))
+    assert [s for s in wb.sheetnames if wb[s].sheet_state == "visible"] == ["RELACOES", "EVENTOS_TOPO", "AMEACAS_CONSEQUENCIAS"]
+    rel = wb["RELACOES"]
+    assert [c.value for c in rel[1]] == ["CENARIO_APR", "PERIGO_APR", "CENARIO_HAZOP", "DESVIO_HAZOP", "CAUSA_HAZOP", "OBSERVACAO"]
+    linhas = [(rel.cell(r, 1).value, rel.cell(r, 3).value) for r in range(2, 6)]
+    assert linhas == [("N1.2", None), ("N2.2", None), (None, "N5.2"), (None, "N9.1")]
+    assert {wb["EVENTOS_TOPO"].cell(r, 1).value for r in range(2, 6)} == {"N1.2", "N2.2", "N5.2", "N9.1"}
+    # a equipe liga N9.1 à N1.2, apaga N2.2 e N5.2
+    rel["C2"] = "N9.1"
+    for r in (3, 4, 5):
+        rel.cell(r, 1).value = None; rel.cell(r, 3).value = None
+    ev = wb["EVENTOS_TOPO"]
+    for r in range(2, 6):
+        if ev.cell(r, 1).value in ("N2.2", "N5.2", "N9.1"):
+            ev.cell(r, 1).value = None
+    buf = BytesIO(); wb.save(buf)
+    links, grupos, avisos = ler_planilha_relacoes(buf.getvalue(), ["N1.2", "N2.2"], ["N5.2", "N9.1"], aprs)
+    assert links["N9.1"] == ["N1.2"] and not avisos
+    assert cenarios_da_planilha(buf.getvalue(), ["N1.2", "N2.2"], ["N5.2", "N9.1"]) == ({"N1.2"}, {"N9.1"})
+
+
+def test_ameacas_e_consequencias_marcadas_com_nao_saem_do_bowtie():
+    import io, zipfile
+    from openpyxl import load_workbook
+    from bowtie_integrado import planilha_relacoes, ler_ameacas_consequencias, assemble
+    apr = {"ID": "N4.2", "Nó": 4, "Sistema": "CHILLER", "Perigo": "Grande liberação de gás refrigerante", "Sev S": "IV",
+           "Causas": "- Corrosão da tubulação.\n- Falha em componentes\n- Falha de manutenção e montagem",
+           "Possíveis efeitos": "- Dispersão\n- Danos a pessoas\n- Asfixiantes"}
+    wb = load_workbook(BytesIO(planilha_relacoes([apr], [], None, None, "UTE-X", [])))
+    ac = wb["AMEACAS_CONSEQUENCIAS"]
+    assert [c.value for c in ac[1]] == ["CENARIO", "AMEAÇA", "ENTRA NO BOWTIE?", "CONSEQUÊNCIA", "ENTRA NO BOWTIE?"]
+    assert [[c.value for c in ac[r]] for r in (2, 3, 4)] == [
+        ["N4.2", "Corrosão da tubulação.", "sim", "Dispersão", "sim"],
+        ["N4.2", "Falha em componentes", "sim", "Danos a pessoas", "sim"],
+        ["N4.2", "Falha de manutenção e montagem", "sim", "Asfixiantes", "sim"]]
+    ac["C2"] = "não"; ac["C4"] = "não"; ac["E2"] = "não"; ac["E3"] = "Não"
+    buf = BytesIO(); wb.save(buf)
+    excluir, avisos = ler_ameacas_consequencias(buf.getvalue(), ["N4.2"], [])
+    assert excluir == {"N4.2": {"A": ["Corrosão da tubulação.", "Falha de manutenção e montagem"], "C": ["Dispersão", "Danos a pessoas"],
+                                "+A": ["Falha em componentes"], "+C": ["Asfixiantes"]}}
+    assert not avisos
+    elementos = [{"CENARIO_APR": "N4.2", "CENARIO_HAZOP": "", "BARREIRA": "B2", "SITE CODE": "UTE-X", "ID": "1", "TAG": "PT-1",
+                  "DESCRIPTION": "TRANSMISSOR", "FLOC": "X.1", "TC_LIST": "", "AMEACA_OU_CONSEQUENCIA": "", "LINHA": 2}]
+    pack, issues, _ = assemble([apr], [], {}, elementos, "UTE-X", None, {"N4.2": 1}, excluir=excluir)
+    z = zipfile.ZipFile(io.BytesIO(pack))
+    bt = load_workbook(io.BytesIO(z.read([n for n in z.namelist() if n.endswith(".xlsm")][0])), keep_vba=True)["BT"]
+    assert [bt.cell(r, 3).value for r in (6, 7)] == ["FALHA EM COMPONENTES", None]
+    assert [bt.cell(r, 15).value for r in (6, 7)] == ["ASFIXIANTES", None]
+
+
+def test_exclusao_com_catalogo_tira_codigo_e_elemento():
+    from bowtie_integrado import _montar_codigos
+    catalogo = {("APR", "N4.2"): [("A1", "CORROSÃO DA TUBULAÇÃO"), ("A2", "FALHA EM COMPONENTES"), ("C1", "DISPERSÃO"), ("C2", "ASFIXIA")]}
+    excluir = {"N4.2": {"A": ["Corrosão da tubulação."], "C": ["Dispersão"]}}
+    ameacas, consequencias, mapa, _, notas = _montar_codigos([{"ID": "N4.2"}], [], catalogo, "", excluir)
+    assert ameacas == [("A1", "FALHA EM COMPONENTES")] and consequencias == [("C1", "ASFIXIA")]
+    assert mapa[("APR", "N4.2", "A1")] is None and mapa[("APR", "N4.2", "A2")] == "A1"
+    assert any("AMEACAS_CONSEQUENCIAS" in n for n in notas)
+
+
+def test_cenario_sem_ameacas_ou_sem_consequencias_nao_gera_bowtie():
+    import io, zipfile
+    from bowtie_integrado import assemble
+    a1 = {"ID": "N1.2", "Nó": 1, "Sistema": "GÁS", "Perigo": "Grande vazamento", "Sev S": "IV",
+          "Causas": "- Ruptura", "Possíveis efeitos": "- Jato de fogo"}
+    a2 = {"ID": "N2.2", "Nó": 2, "Sistema": "ÁCIDO", "Perigo": "Grande vazamento", "Sev S": "IV",
+          "Causas": "- Ruptura", "Possíveis efeitos": "- Contaminação"}
+    excluir = {"N2.2": {"A": ["Ruptura"], "C": []}}
+    pack, issues, _ = assemble([a1, a2], [], {}, [], "UTE-X", None, {"N1.2": 1, "N2.2": 2}, excluir=excluir)
+    nomes = zipfile.ZipFile(io.BytesIO(pack)).namelist()
+    assert any("#01" in n for n in nomes) and not any("#02" in n for n in nomes)
+    assert any("#02" in i and "não gerado" in i and "ameaças" in i for i in issues)
+    from openpyxl import load_workbook
+    m = load_workbook(io.BytesIO(zipfile.ZipFile(io.BytesIO(pack)).read([n for n in nomes if n.startswith("MATRIZ")][0])))
+    assert [c.value for c in m.worksheets[-1][9]][8:] == ["Evento Topo #01_BT-UTE-X-001"]
+
+
+def test_aba_traz_itens_da_lista_e_sim_adiciona_item_que_a_lista_nao_tem():
+    import io, zipfile
+    from openpyxl import load_workbook
+    from bowtie_integrado import planilha_relacoes, ler_ameacas_consequencias, assemble
+    apr = {"ID": "N1.6", "Nó": 1, "Sistema": "GÁS", "Perigo": "Grande liberação de gás", "Sev S": "IV",
+           "Causas": "- Ruptura da tubulação\n- Colisão veicular", "Possíveis efeitos": "- Jato fogo\n- Danos a pessoas"}
+    catalogo = {("APR", "N1.6"): [("A1", "RUPTURA DE TUBULAÇÃO"), ("A2", "FADIGA EM FLANGE"), ("C1", "JATO EM FOGO")]}
+    wb = load_workbook(BytesIO(planilha_relacoes([apr], [], None, None, "UTE-X", [], catalogo)))
+    ac = wb["AMEACAS_CONSEQUENCIAS"]
+    linhas = [[c.value for c in ac[r]] for r in range(2, 5)]
+    assert linhas == [["N1.6", "Ruptura da tubulação", "sim", "Jato fogo", "sim"],
+                      ["N1.6", "Colisão veicular", "não", "Danos a pessoas", "não"],
+                      ["N1.6", "FADIGA EM FLANGE", "sim", None, None]]
+    ac["C3"] = "sim"; ac["C4"] = "não"
+    buf = BytesIO(); wb.save(buf)
+    marcas, _ = ler_ameacas_consequencias(buf.getvalue(), ["N1.6"], [])
+    elementos = [{"CENARIO_APR": "N1.6", "CENARIO_HAZOP": "", "BARREIRA": "B2", "SITE CODE": "UTE-X", "ID": "1", "TAG": "PT-1",
+                  "DESCRIPTION": "TRANSMISSOR", "FLOC": "X.1", "TC_LIST": "A1, A2", "AMEACA_OU_CONSEQUENCIA": "", "LINHA": 2},
+                 {"CENARIO_APR": "N1.6", "CENARIO_HAZOP": "", "BARREIRA": "B8", "SITE CODE": "UTE-X", "ID": "1", "TAG": "GD-1",
+                  "DESCRIPTION": "DETECTOR", "FLOC": "X.2", "TC_LIST": "C1", "AMEACA_OU_CONSEQUENCIA": "", "LINHA": 3}]
+    pack, issues, _ = assemble([apr], [], {}, elementos, "UTE-X", catalogo, {"N1.6": 1}, excluir=marcas)
+    z = zipfile.ZipFile(io.BytesIO(pack))
+    bt = load_workbook(io.BytesIO(z.read([n for n in z.namelist() if n.endswith(".xlsm")][0])), keep_vba=True)["BT"]
+    assert [bt.cell(r, 3).value for r in (6, 7, 8)] == ["RUPTURA DE TUBULAÇÃO", "COLISÃO VEICULAR", None]
+    assert any("Colisão veicular" in i and "associar as barreiras" in i for i in issues)
