@@ -23,7 +23,7 @@ from hazop import extrair_hazop, severidade_iv_v
 from analise_export import excel_hazop, excel_matriz_apr
 from bowtie_integrado import (
     agrupar_eventos_topo, assemble, empty_elements_template, excel_matriz_bt, ler_planilha_relacoes, nome_evento_topo, parse_catalogo, parse_elements,
-    PlanilhaDeOutroEstudo, cenarios_da_planilha, conferir_cenarios_lista, ler_sap, planilha_relacoes,
+    PlanilhaDeOutroEstudo, cenarios_da_planilha, conferir_cenarios_lista, ler_ameacas_consequencias, ler_sap, planilha_relacoes,
 )
 
 
@@ -159,12 +159,13 @@ if area == "BowTies APR + HAZOP":
                 data=planilha_relacoes(candidatos_apr, candidatos_hazop, None, None, nome_projeto or "PROJETO", hazop_todos),
                 file_name=f"Relacoes_APR_HAZOP_{(nome_projeto or 'PROJETO').strip().replace(' ', '_')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                help="Traz todos os cenários IV/V da APR e do HAZOP no formato da planilha de relações. Apague os que não terão BowTie, ligue os HAZOP às APR e numere os eventos topo; depois envie a planilha corrigida no campo abaixo.")
+                help="Traz todos os cenários IV/V da APR e do HAZOP no formato da planilha de relações. Apague os que não terão BowTie, ligue os HAZOP às APR, numere os eventos topo e marque com 'não' as ameaças e consequências que não entram; depois envie a planilha corrigida no campo abaixo.")
             arquivo_rel = st.file_uploader("Planilha de relações corrigida (.xlsx)", type=["xlsx"], key=f"bt_rel_upload_{generation}",
                 help="Obrigatória para gerar a matriz e os BowTies. Só os cenários que ficaram na planilha entram; os apagados ficam sem BowTie e fora da matriz. Aceita a planilha de relações deste site, a matriz no formato da equipe (MATRIZ_BT_UTE_XXX, com as células de vínculo pintadas) ou uma planilha com as colunas Cenário HAZOP e Cenário APR.")
             rel_grupos = None
             rel_sig = ""
             fora_apr, fora_hz = [], []
+            excluir = {}
             if arquivo_rel is None:
                 st.stop()
             if arquivo_rel is not None:
@@ -180,6 +181,8 @@ if area == "BowTies APR + HAZOP":
                     rel_links, avisos_rel, rel_sig = None, [], ""
                 if rel_links is None:
                     st.stop()
+                excluir, avisos_ac = ler_ameacas_consequencias(arquivo_rel.getvalue(), list(ids_apr), [h["ID"] for h in hazop_todos])
+                pendencias += avisos_ac
                 mantidos = cenarios_da_planilha(arquivo_rel.getvalue(), list(ids_apr), [h["ID"] for h in hazop_todos])
                 if mantidos is not None:
                     apr_ok, hazop_ok = mantidos
@@ -259,7 +262,7 @@ if area == "BowTies APR + HAZOP":
                 data=excel_matriz_bt(candidatos_apr, candidatos_hazop, links, grupos, nome_projeto or "PROJETO", rel_apr, rel_hazop),
                 file_name=f"MATRIZ_BT_{(nome_projeto or 'PROJETO').strip().replace(' ', '_')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-            current_sig = hashlib.sha256((signature + hashlib.sha256(lista_bytes or b"").hexdigest() + hashlib.sha256(lista_sap.getvalue() if lista_sap is not None else b"").hexdigest() + json.dumps(links,sort_keys=True) + json.dumps(grupos,sort_keys=True) + nome_projeto).encode()).hexdigest()
+            current_sig = hashlib.sha256((signature + hashlib.sha256(lista_bytes or b"").hexdigest() + hashlib.sha256(lista_sap.getvalue() if lista_sap is not None else b"").hexdigest() + json.dumps(links,sort_keys=True) + json.dumps(grupos,sort_keys=True) + nome_projeto + rel_sig).encode()).hexdigest()
             if lista_bytes is not None:
                 try:
                     elements, problems = parse_elements(lista_bytes)
@@ -285,7 +288,7 @@ if area == "BowTies APR + HAZOP":
                 if st.button("Gerar matriz, BowTies e planilhas de carga em Excel", type="primary"):
                     try:
                         with st.spinner("Preparando os BowTies e registrando as pendências..."):
-                            pack, issues, _ = assemble(candidatos_apr,candidatos_hazop,links,elements,nome_projeto or "PROJETO",catalogo,grupos,rel_apr,rel_hazop,sap)
+                            pack, issues, _ = assemble(candidatos_apr,candidatos_hazop,links,elements,nome_projeto or "PROJETO",catalogo,grupos,rel_apr,rel_hazop,sap,excluir)
                         st.session_state["bt_output"] = pack
                         st.session_state["bt_issues"] = problems + issues
                         st.session_state["bt_output_signature"] = current_sig

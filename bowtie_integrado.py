@@ -194,7 +194,16 @@ def _repetido(x, y):
     return not any((a in tx and b in ty) or (b in tx and a in ty) for a, b in _OPOSTOS)
 
 
-def _montar_codigos(aprs, linked_hazop, catalogo, top=""):
+def _excluido(excluir, cen, prefixo, desc):
+    """Texto marcado com "não" na aba AMEACAS_CONSEQUENCIAS para este cenário (A = ameaça, C = consequência)."""
+    alvo = (excluir or {}).get(cen, {}).get(prefixo, [])
+    achado = next((t for t in alvo if _parecido(t, desc)), None)
+    if achado and "#USADOS" in excluir:
+        excluir["#USADOS"].add((cen, prefixo, achado))
+    return achado
+
+
+def _montar_codigos(aprs, linked_hazop, catalogo, top="", excluir=None):
     """Junta ameaças e consequências do evento topo numa só numeração.
 
     Regra da equipe (BowTie #01 da UTE-CBT): do HAZOP vinculado à APR entram só as
@@ -223,6 +232,11 @@ def _montar_codigos(aprs, linked_hazop, catalogo, top=""):
                 descartados.append(f"{fonte} {cen.lstrip('N')} não está na aba TC_CENARIOS da lista; ameaças e consequências dele foram copiadas do PDF")
         for cod, desc in itens:
             lista, prefixo = (ameacas, "A") if cod.startswith("A") else (consequencias, "C")
+            if _excluido(excluir, cen, prefixo, desc):
+                mapa[(fonte, cen, cod)] = None
+                mapa[("#EXCL", fonte, cen, cod)] = True
+                descartados.append(f"{'ameaça' if prefixo == 'A' else 'consequência'} {cod} da {fonte} {cen.lstrip('N')} ({desc}) retirada: marcada com \"não\" na aba AMEACAS_CONSEQUENCIAS")
+                continue
             if fonte == "HAZOP" and aprs:
                 if prefixo == "C":
                     igual = next((c for c, d in consequencias if _parecido(d, desc)), None)
@@ -266,11 +280,41 @@ def _remapear_elemento(e, mapa):
     return e
 
 
+_CONECTIVOS = {"E", "DE", "DA", "DO", "DAS", "DOS", "A", "O", "AS", "OS", "AO", "AOS", "EM", "NO", "NA", "NOS", "NAS", "COM",
+               "PARA", "POR", "PELA", "PELO", "OU", "SOBRE", "ENTRE", "SEM"}
+
+
+def _separar_sem_marcador(linhas):
+    """Itens de uma célula sem "-" no início: o PDF quebra cada item em várias linhas.
+
+    Uma linha começa item novo quando começa com letra maiúscula, não é só uma TAG
+    ("DE1441A/B") e a linha anterior não termina em conectivo ("Falha de manutenção e" +
+    "montagem") nem em vírgula ou barra."""
+    partes = []
+    for linha in linhas:
+        anterior = partes[-1] if partes else ""
+        ultima = _key(anterior.split()[-1]) if anterior.split() else ""
+        tag = not re.search(r"[a-zà-ú]", linha) and re.search(r"\d", linha)  # "DE1441A/B", "YV-7-1A/2A"
+        continua = (not linha[:1].isalpha() or not linha[:1].isupper() or tag or ultima in _CONECTIVOS
+                    or anterior.rstrip().endswith((",", "/", "-", "(")))
+        if partes and continua:
+            partes[-1] += " " + linha
+        else:
+            partes.append(linha)
+    return partes
+
+
 def _causas(texto):
     """Itens de causa sem o trecho entre colchetes ("[Linha de 250mm da válvula ...]"),
     que identifica o trecho analisado e não é uma causa."""
+    bruto = re.sub(r"\[[^\]]*\]", "", str(texto or ""))
+    linhas = [l.strip() for l in _texto(bruto).splitlines() if l.strip()]
+    if any(re.match(r"^[-•]", l) for l in linhas):
+        brutos = _lines(bruto)
+    else:
+        brutos = _separar_sem_marcador(linhas)
     itens = []
-    for t in _lines(re.sub(r"\[[^\]]*\]", "", str(texto or ""))):
+    for t in brutos:
         # Aspas e ponto e vírgula que sobram da célula do PDF ('"-Falha no processo ;', 'Falha das BB-20209 A/B/C"').
         t = t.strip().strip("\"'“”").lstrip("- ").strip().rstrip(";").strip().strip("\"'“”").strip()
         if t:
@@ -647,8 +691,9 @@ def planilha_relacoes(apr_candidates, hazop_candidates, links=None, grupos=None,
         ("1", "A planilha vem com todos os cenários IV/V da APR e do HAZOP. Apague as linhas dos cenários que não terão BowTie, nas abas RELACOES e EVENTOS_TOPO: cenário apagado fica sem BowTie e fora da matriz."),
         ("2", "Aba RELACOES: em cada linha, informe o CENARIO_APR e o CENARIO_HAZOP ligados (células amarelas). Um HAZOP ligado a duas APR ocupa duas linhas; uma APR com dois HAZOP também. APR sem HAZOP: deixe CENARIO_HAZOP em branco. O CENARIO_HAZOP ligado à APR pode ser de qualquer severidade: a aba CENARIOS traz os IV/V primeiro e, abaixo, os demais cenários do HAZOP."),
         ("3", "Aba EVENTOS_TOPO: informe o nº do evento topo (célula amarela). Cenários com o mesmo número formam um único BowTie; 0 = cenário que fica na matriz, mas sem BowTie. Para o HAZOP, o número só vale quando ele não está ligado a nenhuma APR (BowTie só de HAZOP); HAZOP ligado segue o BowTie da APR."),
-        ("4", "As colunas brancas (desvio, causa, perigo, nome do BowTie) são fórmulas de conferência e se preenchem sozinhas. TEXTO_DO_EVENTO_TOPO é opcional: preencha em uma linha do grupo para fixar o texto da célula I6 da aba BT; em branco, o site monta pelo perigo da APR."),
-        ("5", "Envie a planilha corrigida no site, no campo 'Planilha de relações corrigida'. A matriz e os BowTies passam a usar só os cenários e as relações desta planilha."),
+        ("4", "Aba AMEACAS_CONSEQUENCIAS: cada ameaça e cada consequência dos cenários vem numa linha, com 'sim' (entra no BowTie) ou 'não' (fica fora). Troque para 'não' o que deve sair. Do HAZOP ligado à APR entram só as ameaças; as consequências do BowTie vêm da APR."),
+        ("5", "As colunas brancas (desvio, causa, perigo, nome do BowTie) são fórmulas de conferência e se preenchem sozinhas. TEXTO_DO_EVENTO_TOPO é opcional: preencha em uma linha do grupo para fixar o texto da célula I6 da aba BT; em branco, o site monta pelo perigo da APR."),
+        ("6", "Envie a planilha corrigida no site, no campo 'Planilha de relações corrigida'. A matriz e os BowTies passam a usar só os cenários e as relações desta planilha."),
         ("", None),
         ("Exemplo", "RELACOES: CENARIO_APR = N1.2 e CENARIO_HAZOP = N1.1. EVENTOS_TOPO: N1.2 = 1 e N1.3 = 1 formam o Evento Topo #01; N9.2 = 0 fica sem BowTie; HAZOP N2.6.7 e N2.6.8 = 7 formam um BowTie só de HAZOP."),
     ]
@@ -734,8 +779,26 @@ def planilha_relacoes(apr_candidates, hazop_candidates, links=None, grupos=None,
             eve[f"{col}{r}"].font = normal; eve[f"{col}{r}"].alignment = topo
     dv_n = DataValidation(type="whole", operator="between", formula1="0", formula2="999", allow_blank=True)
     eve.add_data_validation(dv_n); dv_n.add(f"D2:D{max(2, len(linhas_ev) + 1)}")
+    # AMEACAS_CONSEQUENCIAS: cada ameaça e cada consequência dos cenários candidatos, com
+    # "sim" (entra no BowTie) ou "não" (fica fora).
+    ac = wb.create_sheet("AMEACAS_CONSEQUENCIAS", 3)
+    cabecalho(ac, ["CENARIO", "AMEAÇA", "ENTRA NO BOWTIE?", "CONSEQUÊNCIA", "ENTRA NO BOWTIE?"], [12, 50, 16, 40, 16])
+    r = 2
+    for fonte, cen, causas, efeitos in ([("APR", a["ID"], a.get("Causas"), a.get("Possíveis efeitos")) for a in apr_candidates]
+                                        + [("HAZOP", h["ID"], h.get("Causa"), h.get("Consequência")) for h in hazop_candidates]):
+        amea, cons = _causas(causas), _causas(efeitos)
+        for i in range(max(len(amea), len(cons), 1)):
+            ac[f"A{r}"] = cen; ac[f"A{r}"].fill = amarelo; ac[f"A{r}"].number_format = "@"
+            if i < len(amea): ac[f"B{r}"] = amea[i]; ac[f"C{r}"] = "sim"
+            if i < len(cons): ac[f"D{r}"] = cons[i]; ac[f"E{r}"] = "sim"
+            for col in "ABCDE":
+                ac[f"{col}{r}"].font = normal; ac[f"{col}{r}"].alignment = topo
+            r += 1
+    dv_sn = DataValidation(type="list", formula1='"sim,não"', allow_blank=True)
+    ac.add_data_validation(dv_sn); dv_sn.add(f"C2:C{max(2, r - 1)}"); dv_sn.add(f"E2:E{max(2, r - 1)}")
+    ac.auto_filter.ref = f"A1:E{max(2, r - 1)}"
     for ws in wb:
-        ws.sheet_state = "visible" if ws.title in ("RELACOES", "EVENTOS_TOPO") else "hidden"
+        ws.sheet_state = "visible" if ws.title in ("RELACOES", "EVENTOS_TOPO", "AMEACAS_CONSEQUENCIAS") else "hidden"
         ws.sheet_view.tabSelected = ws.title == "RELACOES"
         ws.freeze_panes = None
     wb.active = wb.sheetnames.index("RELACOES")
@@ -854,6 +917,43 @@ def ler_planilha_relacoes(data, apr_ids, hazop_ids, apr_candidates=None):
             except ValueError:
                 avisos.append(f"EVENTOS_TOPO, linha {n}: número '{num}' inválido para {cid}.")
     return {h: v for h, v in links.items()}, grupos, avisos
+
+
+def ler_ameacas_consequencias(data, apr_ids, hazop_ids):
+    """Lê a aba AMEACAS_CONSEQUENCIAS da planilha de relações.
+
+    Devolve ({cenário: {"A": [ameaças com "não"], "C": [consequências com "não"]}}, avisos).
+    Só "não" retira o item; "sim" ou célula em branco mantêm. Sem a aba, devolve ({}, []).
+    """
+    ids = set(apr_ids) | set(hazop_ids)
+    wb = load_workbook(BytesIO(data), data_only=True)
+    if "AMEACAS_CONSEQUENCIAS" not in wb.sheetnames:
+        return {}, []
+    ws = wb["AMEACAS_CONSEQUENCIAS"]
+    linhas = ws.iter_rows(values_only=True)
+    cab = [re.sub(r"[^A-Z]", "", _key(v)) for v in next(linhas, ())]
+    ic = next((i for i, c in enumerate(cab) if c.startswith("CENARIO")), 0)
+    pares = [(i, i + 1) for i, c in enumerate(cab[:-1]) if c in ("AMEACA", "CONSEQUENCIA") and cab[i + 1].startswith("ENTRA")]
+    excluir, avisos, vazios, invalidos = {}, [], 0, []
+    for n, linha in enumerate(linhas, 2):
+        if not linha or len(linha) <= ic: continue
+        cen = _celula_cenario(linha[ic])
+        if cen not in ids: continue
+        for it, ie in pares:
+            texto = str(linha[it] or "").strip() if it < len(linha) else ""
+            if not texto: continue
+            marca = re.sub(r"[^A-Z]", "", _key(linha[ie] if ie < len(linha) else ""))
+            if marca == "NAO":
+                excluir.setdefault(cen, {"A": [], "C": []})["A" if cab[it] == "AMEACA" else "C"].append(texto)
+            elif marca == "":
+                vazios += 1
+            elif marca != "SIM":
+                invalidos.append(f"linha {n} ({linha[ie]})")
+    if vazios:
+        avisos.append(f"AMEACAS_CONSEQUENCIAS: {vazios} item(ns) sem 'sim' ou 'não'; considerados como 'sim' (entram no BowTie).")
+    if invalidos:
+        avisos.append("AMEACAS_CONSEQUENCIAS: valores diferentes de 'sim' ou 'não' considerados como 'sim': " + ", ".join(invalidos[:10]) + ".")
+    return excluir, avisos
 
 
 def cenarios_da_planilha(data, apr_ids, hazop_ids):
@@ -992,8 +1092,11 @@ def _evento_topo(aprs):
 
 
 def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=None, nome="", numero=1,
-                 sap=None, relatorio_apr="", relatorio_hazop="", topo_texto=""):
-    """Um XLSM por evento topo, no modelo atual da equipe (BT, B1 a B10 e BT - Todos)."""
+                 sap=None, relatorio_apr="", relatorio_hazop="", topo_texto="", excluir=None):
+    """Um XLSM por evento topo, no modelo atual da equipe (BT, B1 a B10 e BT - Todos).
+
+    excluir: {cenário: {"A": [textos], "C": [textos]}} com as ameaças e consequências marcadas
+    com "não" na aba AMEACAS_CONSEQUENCIAS da planilha de relações."""
     wb = load_workbook(TEMPLATE, keep_vba=True)
     bt = wb["BT"]
     ref = nome or (aprs[0]["ID"] if aprs else linked_hazop[0]["ID"])
@@ -1021,22 +1124,40 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
         top = str(linked_hazop[0].get("Desvio") or "").strip() if linked_hazop else ""
         issue_list.append(f"{ref}: BowTie sem cenário da APR e sem texto de evento topo na planilha de relações; usado o desvio do HAZOP. Conferir aba BT, célula I6.")
 
-    ameacas_cat, consequencias_cat, mapa, origem, descartados = _montar_codigos(aprs, linked_hazop, catalogo or {}, top if aprs else "")
+    ameacas_cat, consequencias_cat, mapa, origem, descartados = _montar_codigos(aprs, linked_hazop, catalogo or {}, top if aprs else "", excluir)
     for d in descartados:
         issue_list.append(f"{ref}: {d}.")
     if ameacas_cat or consequencias_cat:
         ameacas, consequencias = ameacas_cat, consequencias_cat
         elements = [_remapear_elemento(e, mapa) for e in elements]
+        retirados = {k[1:] for k in mapa if k[0] == "#EXCL"}
+        if excluir:
+            sobra, ajustados = [], 0
+            for e in elements:
+                fonte_e = ("APR", e["CENARIO_APR"]) if e.get("CENARIO_APR") else ("HAZOP", e.get("CENARIO_HAZOP"))
+                if e.get("_FORA") and not e.get("TC_LIST") and all((*fonte_e, c) in retirados for c in e["_FORA"]):
+                    issue_list.append(f"{ref}: {e['TAG']} ({e['BARREIRA']}, linha {e['LINHA']} da lista) saiu do BowTie: só protegia {', '.join(e['_FORA'])}, retirado(s) na aba AMEACAS_CONSEQUENCIAS.")
+                    continue
+                if e.get("_FORA") and all((*fonte_e, c) in retirados for c in e["_FORA"]):
+                    ajustados += 1
+                sobra.append(e)
+            elements = sobra
+            if ajustados:
+                issue_list.append(f"{ref}: {ajustados} elemento(s) perderam no TC_LIST os códigos das ameaças e consequências marcadas com \"não\" e continuam no BowTie pelos demais códigos.")
         for e in elements:
+            fonte_e = ("APR", e["CENARIO_APR"]) if e.get("CENARIO_APR") else ("HAZOP", e.get("CENARIO_HAZOP"))
+            if e.get("_FORA") and all((*fonte_e, c) in retirados for c in e["_FORA"]):
+                continue
             if e.get("_FORA"):
-                issue_list.append(f"{ref}: {e['TAG']} ({e['BARREIRA']}, linha {e['LINHA']} da lista) citava {', '.join(e['_FORA'])} do HAZOP {e.get('CENARIO_HAZOP','').lstrip('N')}, item que não entra no BowTie; o código foi retirado do TC_LIST.")
+                issue_list.append(f"{ref}: {e['TAG']} ({e['BARREIRA']}, linha {e['LINHA']} da lista) citava {', '.join(e['_FORA'])} do {'APR ' + e['CENARIO_APR'].lstrip('N') if e.get('CENARIO_APR') else 'HAZOP ' + e.get('CENARIO_HAZOP','').lstrip('N')}, item que não entra no BowTie; o código foi retirado do TC_LIST.")
     else:
         origem = {}
         textos_a = []
         for h in linked_hazop:
-            textos_a += [(t, "HAZOP") for t in _lines(h.get("Causa")) if not (aprs and _parecido(t.lstrip("- "), top))]
+            textos_a += [(t, "HAZOP") for t in _causas(h.get("Causa")) if not (aprs and _parecido(t.lstrip("- "), top))
+                         and not _excluido(excluir, h["ID"], "A", t.lstrip("- "))]
         for a in aprs:
-            textos_a += [(t, "APR") for t in _causas(a.get("Causas"))]
+            textos_a += [(t, "APR") for t in _causas(a.get("Causas")) if not _excluido(excluir, a["ID"], "A", t)]
         vistos, ameacas = set(), []
         for t, f in textos_a:
             t = t.lstrip("- ").strip()
@@ -1044,11 +1165,11 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
             vistos.add(_key(t)); cod = f"A{len(ameacas) + 1}"; ameacas.append((cod, t)); origem[cod] = f
         vistos, consequencias = set(), []
         # BowTie só de HAZOP: as consequências vêm da coluna Consequência do HAZOP.
-        fontes_c = [a.get("Possíveis efeitos") for a in aprs] if aprs else [h.get("Consequência") for h in linked_hazop]
-        for texto_c in fontes_c:
-            for t in _lines(texto_c):
+        fontes_c = [(a["ID"], a.get("Possíveis efeitos")) for a in aprs] if aprs else [(h["ID"], h.get("Consequência")) for h in linked_hazop]
+        for cen_c, texto_c in fontes_c:
+            for t in _causas(texto_c):
                 t = t.lstrip("- ").strip()
-                if _key(t) in vistos: continue
+                if _key(t) in vistos or _excluido(excluir, cen_c, "C", t): continue
                 vistos.add(_key(t)); consequencias.append((f"C{len(consequencias) + 1}", t))
         if catalogo:
             faltam = ", ".join(sorted({a["ID"] for a in aprs} | {h["ID"] for h in linked_hazop}))
@@ -1343,9 +1464,11 @@ def build_pdf(project, source, top, threats, consequences, elements, issues):
     doc.build(story);return buf.getvalue()
 
 
-def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=None,grupos=None,relatorio_apr="",relatorio_hazop="",sap=None):
+def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=None,grupos=None,relatorio_apr="",relatorio_hazop="",sap=None,excluir=None):
     """Gera um BowTie por evento topo e a matriz APR x HAZOP no formato da equipe."""
     grupos=grupos or agrupar_eventos_topo(apr_candidates)
+    excluir={k:v for k,v in (excluir or {}).items() if not str(k).startswith("#")}
+    excluir["#USADOS"]=set()
     apr_ids={c["ID"] for c in apr_candidates};hazop_ids={c["ID"] for c in hazop_candidates}
     erro_lista,_=conferir_cenarios_lista(elements,apr_ids,hazop_ids)
     if erro_lista: raise ValueError(erro_lista)
@@ -1374,7 +1497,7 @@ def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=Non
             nome=nome_evento_topo(n,project)
             local=[]
             if not chosen:local.append(f"{nome}: nenhum elemento da lista foi atribuído a este BowTie; as abas B1 a B10 ficaram vazias.")
-            excel, threats, effects, chosen=build_bowtie(aprs,linked,chosen,project,local,catalogo,nome,n,sap,relatorio_apr,relatorio_hazop,grupos.get(f"#TOPO{n}",""))
+            excel, threats, effects, chosen=build_bowtie(aprs,linked,chosen,project,local,catalogo,nome,n,sap,relatorio_apr,relatorio_hazop,grupos.get(f"#TOPO{n}",""),excluir)
             arquivo=nome.replace("Evento Topo","Evento topo")
             faltando=verificar_pacote(excel)
             if faltando: raise ValueError(f"{arquivo}: arquivo Excel com parte interna ausente ({faltando[0]}).")
@@ -1415,7 +1538,7 @@ def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=Non
             chosen=[e for e in valid if e.get("CENARIO_HAZOP") in hids and not e.get("CENARIO_APR")]
             local=[]
             if not chosen:local.append(f"{nome}: nenhum elemento da lista foi atribuído a este BowTie.")
-            excel, threats, effects, chosen=build_bowtie([],grupo_h,chosen,project,local,catalogo,nome,num,sap,relatorio_apr,relatorio_hazop,grupos.get(f"#TOPO{num}",""))
+            excel, threats, effects, chosen=build_bowtie([],grupo_h,chosen,project,local,catalogo,nome,num,sap,relatorio_apr,relatorio_hazop,grupos.get(f"#TOPO{num}",""),excluir)
             arquivo=nome.replace("Evento Topo","Evento topo")
             faltando=verificar_pacote(excel)
             if faltando: raise ValueError(f"{arquivo}: arquivo Excel com parte interna ausente ({faltando[0]}).")
@@ -1428,6 +1551,12 @@ def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=Non
         for a in apr_candidates:
             if a["ID"] in grupos and int(grupos[a["ID"]] or 0)<=0:
                 issues.append(f"APR {a['ID']}: marcado como sem BowTie (EVENTO_TOPO_N = 0).")
+        for cen,itens in excluir.items():
+            if cen.startswith("#") or (cen not in apr_ids and cen not in hazop_ids): continue
+            for prefixo,textos in itens.items():
+                for t in textos:
+                    if (cen,prefixo,t) not in excluir["#USADOS"]:
+                        issues.append(f"{cen}: {'ameaça' if prefixo=='A' else 'consequência'} \"{t}\" marcada com \"não\" na aba AMEACAS_CONSEQUENCIAS não foi encontrada no BowTie (texto diferente na lista de elementos ou cenário sem BowTie); conferir.")
         archive.writestr(f"MATRIZ_BT_{codigo_projeto(project)}.xlsx",excel_matriz_bt(apr_candidates,hazop_candidates,links,grupos,project,relatorio_apr,relatorio_hazop))
         archive.writestr("Pendencias_BowTies.xlsx",export_pendencias(issues))
     return out.getvalue(),issues,rows
