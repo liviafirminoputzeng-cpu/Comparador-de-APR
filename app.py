@@ -186,23 +186,44 @@ if area == "BowTies APR + HAZOP":
                         candidatos_hazop = candidatos_hazop + extras
                         st.info("Cenários do HAZOP ligados à APR sem severidade IV/V, incluídos pela planilha: " + ", ".join(h["ID"] for h in extras) + ".")
                     if st.session_state.get("bt_rel_sig") != rel_sig + signature:
-                        for h in candidatos_hazop:
-                            st.session_state[f"bt_link_{signature[:8]}_{h['ID']}"] = rel_links.get(h["ID"], [])
+                        ids_hz_todos = {h["ID"] for h in hazop_todos}
+                        for c in candidatos_apr:
+                            st.session_state[f"bt_linkapr_{signature[:8]}_{c['ID']}"] = [
+                                hid for hid, aprs in rel_links.items() if c["ID"] in (aprs or []) and hid in ids_hz_todos]
                         st.session_state["bt_rel_sig"] = rel_sig + signature
                     total_rel = sum(len(v) for v in rel_links.values())
                     st.success(f"Planilha aplicada: {total_rel} relação(ões) em {sum(1 for v in rel_links.values() if v)} cenário(s) HAZOP"
                                + (f" e {len({v for k, v in rel_grupos.items() if not str(k).startswith('#') and v and v > 0})} evento(s) topo." if rel_grupos else "."))
                     for aviso in avisos_rel:
                         st.warning(aviso)
-            links = {}
+            # Relações na tela: parte-se do evento topo (cenário IV/V da APR) e escolhem-se os HAZOP ligados a ele.
+            hz_por_id = {h["ID"]: h for h in hazop_todos}
+            for h in candidatos_hazop:
+                hz_por_id.setdefault(h["ID"], h)
+            ids_iv_hz = [h["ID"] for h in candidatos_hazop]
+            opcoes_hz = ids_iv_hz + [hid for hid in hz_por_id if hid not in set(ids_iv_hz)]
+
+            def _rotulo_hazop(id_):
+                h = hz_por_id[id_]
+                sev = "/".join(str(h.get(k) or "-") for k in ("Sev S", "Sev P", "Sev M", "Sev I"))
+                return f"{id_} | {h.get('Desvio','')} | S/P/M/I {sev} | {' / '.join(_itens_curto(h.get('Consequência')))}"
+
+            links_por_hazop = {}
             with st.expander("Conferir ou ajustar as relações na tela", expanded=arquivo_rel is None):
-                st.caption("Associe o cenário HAZOP à APR quando a consequência do HAZOP conduzir ao evento topo da APR. Um HAZOP pode se relacionar a mais de uma APR. Se a ligação não estiver comprovada, deixe sem vínculo.")
-                for h in candidatos_hazop:
-                    widget_key = f"bt_link_{signature[:8]}_{h['ID']}"
-                    chosen = st.multiselect(f"HAZOP {h['ID']} | {h.get('Desvio','')} | {' / '.join(_itens_curto(h.get('Consequência')))}", list(ids_apr),
-                        format_func=lambda id_: f"{id_} | {ids_apr[id_].get('Sistema','')} | {ids_apr[id_].get('Perigo','')}",
-                        key=widget_key)
-                    links[h["ID"]] = chosen
+                st.caption("Para cada evento topo da APR, escolha os cenários do HAZOP do mesmo nó e trecho cujo desvio leva a esse evento topo. "
+                           "Os HAZOP IV/V aparecem primeiro na lista; os demais também podem ser escolhidos. Um HAZOP pode se ligar a mais de uma APR. "
+                           "Se a ligação não estiver comprovada, deixe sem vínculo.")
+                for c in candidatos_apr:
+                    widget_key = f"bt_linkapr_{signature[:8]}_{c['ID']}"
+                    escolhidos = st.multiselect(f"APR {c['ID']} | {c.get('Sistema','')} | {c.get('Perigo','')}", opcoes_hz,
+                        format_func=_rotulo_hazop, key=widget_key)
+                    for hid in escolhidos:
+                        links_por_hazop.setdefault(hid, []).append(c["ID"])
+            ids_cand_hz = set(ids_iv_hz)
+            extras_tela = [hz_por_id[hid] for hid in links_por_hazop if hid not in ids_cand_hz]
+            if extras_tela:
+                candidatos_hazop = candidatos_hazop + extras_tela
+            links = {h["ID"]: links_por_hazop.get(h["ID"], []) for h in candidatos_hazop}
             st.session_state["bt_links"] = links
             st.markdown("#### Eventos topo (um BowTie por número)")
             st.caption("Cenários da APR com o mesmo número formam um único BowTie e ficam agrupados na linha 'Nº do Evento Topo/BT' da matriz. A sugestão inicial junta o mesmo nó e o mesmo perigo; ajuste o número quando precisar.")
@@ -245,10 +266,10 @@ if area == "BowTies APR + HAZOP":
                 if aviso_lista:
                     st.warning(aviso_lista)
                 if problems:
-                    st.warning(f"{len(problems)} aviso(s) sobre a lista. Linhas sem barreira, cenário ou TAG não entram nos BowTies; campos SAP em branco apenas ficam pendentes.")
+                    st.warning(f"{len(problems)} aviso(s) sobre a lista. Linhas sem barreira ou cenário, ou sem TAG, DESCRIPTION e FLOC, não entram nos BowTies; elemento sem TAG entra com a TAG em branco; campos SAP em branco apenas ficam pendentes.")
                     with st.expander("Ver pendências da lista"):
                         for problem in problems:st.write(problem)
-                if st.button("Gerar matriz e BowTies em Excel e PDF", type="primary"):
+                if st.button("Gerar matriz e BowTies em Excel", type="primary"):
                     try:
                         with st.spinner("Preparando os BowTies e registrando as pendências..."):
                             pack, issues, _ = assemble(candidatos_apr,candidatos_hazop,links,elements,nome_projeto or "PROJETO",catalogo,grupos,rel_apr,rel_hazop,sap)
@@ -265,11 +286,8 @@ if area == "BowTies APR + HAZOP":
                         options = [x for x in archive.namelist() if x.startswith("BowTies/") and x.endswith(".xlsm")]
                         if options:
                             selected=st.selectbox("Baixar um BowTie individual",options)
-                            c1,c2=st.columns(2)
-                            with c1:st.download_button("Baixar Excel (.xlsm)",data=archive.read(selected),
+                            st.download_button("Baixar Excel (.xlsm)",data=archive.read(selected),
                                 file_name=Path(selected).name,mime="application/vnd.ms-excel.sheet.macroEnabled.12")
-                            with c2:st.download_button("Baixar PDF",data=archive.read(selected[:-5]+".pdf"),
-                                file_name=Path(selected[:-5]+".pdf").name,mime="application/pdf")
                     if st.session_state["bt_issues"]:
                         st.warning(f"{len(st.session_state['bt_issues'])} pendência(s) para conferência técnica.")
                         with st.expander("Ver pendências"):
