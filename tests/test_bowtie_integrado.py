@@ -167,3 +167,35 @@ def test_hazop_ligado_sem_catalogo_entra_como_ameaca():
     ameacas, consequencias, *_ = _montar_codigos(apr, hz, cat, "Grande liberação de gás")
     assert [d for _, d in ameacas] == ["Rompimento da tubulação", "Atuação espúria da chave LSH 005"]
     assert [d for _, d in consequencias] == ["Explosão"]
+
+
+def test_elemento_sem_tag_entra_no_bowtie():
+    from io import BytesIO
+    from openpyxl import Workbook
+    from bowtie_integrado import parse_elements
+    wb = Workbook(); ws = wb.active; ws.title = "ELEMENTOS"
+    ws.append(["CENARIO_APR", "CENARIO_HAZOP", "BARREIRA", "TAG", "DESCRIPTION", "FLOC", "TC_LIST"])
+    ws.append(["1.2", "", "B6", "", "BANCO DE BATERIAS 125 V DC", "FGAUE1.SATA.BABA01", "C1"])
+    ws.append(["1.2", "", "B6", "", "", "", "C1"])
+    buf = BytesIO(); wb.save(buf)
+    rows, issues = parse_elements(buf.getvalue())
+    assert len(rows) == 1 and rows[0]["TAG"] == "" and rows[0]["FLOC"] == "FGAUE1.SATA.BABA01"
+    assert any("TAG em branco" in i for i in issues) and any("descartada" in i for i in issues)
+
+
+def test_causas_sem_aspas_e_ponto_e_virgula():
+    from bowtie_integrado import _causas
+    assert _causas('"-Falha no processo de regeneração ;\n-Falha das BB-20209 A/B/C"') == [
+        "Falha no processo de regeneração", "Falha das BB-20209 A/B/C"]
+    assert _causas("-Falha nas XV-20244 - fechada;") == ["Falha nas XV-20244 - fechada"]
+
+
+def test_apr_fora_do_catalogo_usa_o_pdf():
+    from bowtie_integrado import _montar_codigos
+    catalogo = {("HAZOP", "N2.6.7"): [("A1", "Atuação espúria solenóide 45CR-1A/2A"), ("C1", "Asfixia")]}
+    apr = {"ID": "N2.5", "Causas": "- Atuação espúria\n- Colisão", "Possíveis efeitos": "- Presença de atmosfera asfixiante"}
+    hz = {"ID": "N2.6.7", "Causa": "-Atuação espúrias solenóides 45CR-1A/2A"}
+    ameacas, consequencias, _, _, notas = _montar_codigos([apr], [hz], catalogo)
+    assert [d for _, d in consequencias] == ["Presença de atmosfera asfixiante"]
+    assert "Atuação espúria" in [d for _, d in ameacas] and "Atuação espúria solenóide 45CR-1A/2A" in [d for _, d in ameacas]
+    assert any("copiadas do PDF" in n for n in notas)
