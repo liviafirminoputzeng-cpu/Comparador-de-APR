@@ -87,7 +87,7 @@ def parse_elements(data):
 
     SITE CODE, ID e FLOC normalmente só existem depois do cadastro no SAP; a falta
     deles gera pendência, mas o elemento continua sendo levado ao BowTie.
-    Só é descartada a linha sem barreira, sem cenário ou sem TAG.
+    Só é descartada a linha sem barreira, sem cenário ou sem TAG, DESCRIPTION e FLOC.
     """
     if len(data) > 15 * 1024 * 1024:
         raise ValueError("A lista de elementos excede 15 MB.")
@@ -118,8 +118,12 @@ def parse_elements(data):
             issues.append(f"Linha {index}: indique CENARIO_APR ou CENARIO_HAZOP.")
             continue
         if not item.get("TAG"):
-            issues.append(f"Linha {index}: falta a TAG do elemento.")
-            continue
+            # Equipamento cadastrado no SAP sem TAG (bateria, luminária, dique...): entra no
+            # BowTie com a TAG em branco, identificado pela DESCRIPTION e pelo FLOC.
+            if not item.get("DESCRIPTION") and not item.get("FLOC"):
+                issues.append(f"Linha {index}: sem TAG, DESCRIPTION e FLOC; linha descartada.")
+                continue
+            issues.append(f"Linha {index}: elemento sem TAG ({item.get('DESCRIPTION') or item.get('FLOC')}); entra no BowTie com a TAG em branco.")
         if not item.get("DESCRIPTION"):
             issues.append(f"Linha {index}: falta a DESCRIPTION de {item['TAG']}.")
         for campo in pendentes:
@@ -207,6 +211,15 @@ def _montar_codigos(aprs, linked_hazop, catalogo, top=""):
         if not itens and tem_catalogo and fonte == "HAZOP" and aprs:
             # HAZOP ligado à APR sem linha na aba TC_CENARIOS: as causas do PDF entram como ameaças.
             itens = [(f"A{i}", t) for i, t in enumerate(_causas(cenario.get("Causa")), 1)]
+        elif not itens and tem_catalogo:
+            # APR (ou HAZOP de BowTie só de HAZOP) sem linha na aba TC_CENARIOS, com outros cenários
+            # do mesmo BowTie no catálogo: ameaças e consequências vêm do PDF, para o BowTie não sair
+            # sem consequências.
+            efeitos = cenario.get("Possíveis efeitos") if fonte == "APR" else cenario.get("Consequência")
+            causas = cenario.get("Causas") if fonte == "APR" else cenario.get("Causa")
+            itens = [(f"A{i}", t) for i, t in enumerate(_causas(causas), 1)] + [(f"C{i}", t) for i, t in enumerate(_causas(efeitos), 1)]
+            if itens:
+                descartados.append(f"{fonte} {cen.lstrip('N')} não está na aba TC_CENARIOS da lista; ameaças e consequências dele foram copiadas do PDF")
         for cod, desc in itens:
             lista, prefixo = (ameacas, "A") if cod.startswith("A") else (consequencias, "C")
             if fonte == "HAZOP" and aprs:
@@ -255,7 +268,13 @@ def _remapear_elemento(e, mapa):
 def _causas(texto):
     """Itens de causa sem o trecho entre colchetes ("[Linha de 250mm da válvula ...]"),
     que identifica o trecho analisado e não é uma causa."""
-    return [t.lstrip("- ").strip() for t in _lines(re.sub(r"\[[^\]]*\]", "", str(texto or ""))) if t.lstrip("- ").strip()]
+    itens = []
+    for t in _lines(re.sub(r"\[[^\]]*\]", "", str(texto or ""))):
+        # Aspas e ponto e vírgula que sobram da célula do PDF ('"-Falha no processo ;', 'Falha das BB-20209 A/B/C"').
+        t = t.strip().strip("\"'“”").lstrip("- ").strip().rstrip(";").strip().strip("\"'“”").strip()
+        if t:
+            itens.append(t)
+    return itens
 
 
 def conferir_cenarios_lista(elements, apr_ids, hazop_ids):
@@ -983,8 +1002,10 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
             if _key(t) in vistos: continue
             vistos.add(_key(t)); cod = f"A{len(ameacas) + 1}"; ameacas.append((cod, t)); origem[cod] = f
         vistos, consequencias = set(), []
-        for a in aprs:
-            for t in _lines(a.get("Possíveis efeitos")):
+        # BowTie só de HAZOP: as consequências vêm da coluna Consequência do HAZOP.
+        fontes_c = [a.get("Possíveis efeitos") for a in aprs] if aprs else [h.get("Consequência") for h in linked_hazop]
+        for texto_c in fontes_c:
+            for t in _lines(texto_c):
                 t = t.lstrip("- ").strip()
                 if _key(t) in vistos: continue
                 vistos.add(_key(t)); consequencias.append((f"C{len(consequencias) + 1}", t))
@@ -1049,7 +1070,7 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
     # com a união dos códigos do TC_LIST.
     unicos = {}
     for e in elements:
-        chave = (e["BARREIRA"], _tag(e["TAG"]), _key(e.get("FLOC", "")))
+        chave = (e["BARREIRA"], _tag(e["TAG"]), _key(e.get("FLOC", "")), "" if e["TAG"] else _key(e.get("DESCRIPTION", "")))
         if chave not in unicos:
             unicos[chave] = dict(e)
             continue
@@ -1088,19 +1109,28 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
                     lado = "ameaças (A)" if prevencao else "consequências (C)"
                     issue_list.append(f"{ref}: aba {nome_b}, célula J{pos}: {e['TAG']} cita {cod}, mas {nome_b} só atua em {lado} existentes na aba BT.")
 
-    # Abas B1 a B10.
+    # Abas B1 a B10. No modelo, a B3 não tem a linha 2 formatada (sem borda, cor e alinhamento);
+    # nesse caso a linha de dados segue o formato da linha 2 da B2.
     total = 0
+    ref_estilo = wb["B2"]
+    estilo_ref = {c: copy(ref_estilo.cell(2, c)._style) for c in range(1, 13)}
+    altura_ref = ref_estilo.row_dimensions[2].height
     for nome_b in (f"B{i}" for i in range(1, 11)):
         ws = wb[nome_b]
         itens = por_barreira.get(nome_b, [])
+        sem_formato = ws.cell(2, 5).border is None or ws.cell(2, 5).border.left is None or ws.cell(2, 5).border.left.style is None
         for pos, e in enumerate(itens, 2):
-            if pos > 2:
+            if sem_formato:
+                for c in range(1, 13):
+                    ws.cell(pos, c)._style = copy(estilo_ref[c])
+                ws.row_dimensions[pos].height = altura_ref
+            elif pos > 2:
                 for c in range(1, 13):
                     ws.cell(pos, c)._style = copy(ws.cell(2, c)._style)
             descr, floc = e.get("DESCRIPTION", ""), e.get("FLOC", "")
             sem_sap = _key(descr) == "LINHA" or re.match(r"(PE-|SM\s*-?\d)", _key(e["TAG"])) is not None
             if sap is not None:
-                achado = sap.get(_tag(e["TAG"]))
+                achado = sap.get(_tag(e["TAG"])) if e["TAG"] else None
                 if achado:
                     if floc and achado[1] and _key(floc) != _key(achado[1]):
                         issue_list.append(f"{ref}: aba {nome_b}, célula I{pos}: FLOC de {e['TAG']} na lista ({floc}) diferente do SAP ({achado[1]}); usado o do SAP.")
@@ -1228,7 +1258,6 @@ def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=Non
             faltando=verificar_pacote(excel)
             if faltando: raise ValueError(f"{arquivo}: arquivo Excel com parte interna ausente ({faltando[0]}).")
             archive.writestr(f"BowTies/{arquivo}.xlsm",excel)
-            archive.writestr(f"BowTies/{arquivo}.pdf",build_pdf(project,{"ID":nome+" | APR "+", ".join(sorted(ids))},grupos.get(f"#TOPO{n}","") or _evento_topo(aprs),threats,effects,chosen,local))
             issues.extend(local)
         proximo=max(list(eventos)+[int(v) for k,v in grupos.items() if k in hazop_ids and v],default=0)
         so_hazop={}
@@ -1257,7 +1286,6 @@ def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=Non
             faltando=verificar_pacote(excel)
             if faltando: raise ValueError(f"{arquivo}: arquivo Excel com parte interna ausente ({faltando[0]}).")
             archive.writestr(f"BowTies/{arquivo}.xlsm",excel)
-            archive.writestr(f"BowTies/{arquivo}.pdf",build_pdf(project,{"ID":nome+" | HAZOP "+", ".join(sorted(hids))},grupos.get(f"#TOPO{num}",""),threats,effects,chosen,local))
             issues.extend(local)
         for a in apr_candidates:
             if a["ID"] in grupos and int(grupos[a["ID"]] or 0)<=0:
