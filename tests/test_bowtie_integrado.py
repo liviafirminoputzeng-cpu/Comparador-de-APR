@@ -480,3 +480,11 @@ def test_tag_fora_do_sap_nao_entra_no_bowtie():
     # sem lista SAP não filtra
     pack, issues, _ = assemble([apr], [], {}, elementos, "UTE-X", None, {"N4.2": 1})
     assert not any("não está na lista SAP" in i for i in issues)
+
+
+def test_linha_entra_sem_floc_e_sem_sap():
+    from bowtie_integrado import _no_sap
+    sap = {"PSV-1": ("PSV-1 VALVULA", "X.1")}
+    assert _no_sap({"TAG": '12"-GNT-90001-GBD2', "DESCRIPTION": "TUBULAÇÃO", "FLOC": ""}, sap)
+    assert _no_sap({"TAG": '1 1/2"-GNT-90004-GBD2', "DESCRIPTION": "", "FLOC": ""}, sap)
+    assert not _no_sap({"TAG": "HS-90010A", "DESCRIPTION": "BOTOEIRA", "FLOC": ""}, sap)
