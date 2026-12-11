@@ -24,6 +24,7 @@ from analise_export import excel_hazop, excel_matriz_apr
 from bowtie_integrado import (
     agrupar_eventos_topo, assemble, empty_elements_template, excel_matriz_bt, ler_planilha_relacoes, nome_evento_topo, parse_catalogo, parse_elements,
     PlanilhaDeOutroEstudo, cenarios_da_planilha, conferir_cenarios_lista, ler_ameacas_consequencias, ler_sap, planilha_relacoes,
+    abas_planilha, elementos_pid,
 )
 
 
@@ -109,7 +110,7 @@ if area == "BowTies APR + HAZOP":
         pdf_hazop = st.file_uploader("HAZOP atual (PDF)", type=["pdf"], key=f"bt_hazop_pdf_{generation}")
     with col_itens:
         lista_itens = st.file_uploader("Lista de elementos dos P&IDs (XLSX)", type=["xlsx"], key=f"bt_elementos_excel_{generation}",
-            help="Colunas obrigatórias: CENARIO_APR, CENARIO_HAZOP, BARREIRA, TAG e DESCRIPTION. SITE CODE, ID, FLOC, TC_LIST e AMEACA_OU_CONSEQUENCIA podem ficar em branco e viram pendência. O cenário pode ser escrito como 1.2 ou N1.2.")
+            help="Colunas obrigatórias: CENARIO_APR, CENARIO_HAZOP, BARREIRA, TAG e DESCRIPTION. SITE CODE, ID, FLOC, TC_LIST e AMEACA_OU_CONSEQUENCIA podem ficar em branco e viram pendência. O cenário pode ser escrito como 1.2 ou N1.2. Dispensável quando a planilha de relações corrigida traz as abas ELEMENTOS e TC_CENARIOS: o site lê os elementos de lá.")
     lista_sap = st.file_uploader("Lista SAP da unidade (XLSX, opcional): preenche DESCRIPTION e FLOC pela TAG", type=["xlsx"], key=f"bt_sap_{generation}",
         help="A mesma planilha usada no PROCV dos BowTies (aba com o código da unidade, ex.: UTE-CBT; colunas TAG, FLOC e DESCRIPTION, ou A = TAG, B = FLOC, C = DESCRIPTION).")
     pdf_apr_bytes = pdf_apr.getvalue() if pdf_apr else None
@@ -165,7 +166,7 @@ if area == "BowTies APR + HAZOP":
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 help="Traz todos os cenários IV/V da APR e do HAZOP no formato da planilha de relações. Apague os que não terão BowTie, ligue os HAZOP às APR, numere os eventos topo e marque com 'sim' ou 'não' cada ameaça e consequência; depois envie a planilha corrigida no campo abaixo. Envie a lista de elementos antes de baixar: a aba AMEACAS_CONSEQUENCIAS passa a trazer também os itens da lista e a marcação inicial segue o que a lista tem.")
             arquivo_rel = st.file_uploader("Planilha de relações corrigida (.xlsx)", type=["xlsx"], key=f"bt_rel_upload_{generation}",
-                help="Obrigatória para gerar a matriz e os BowTies. Só os cenários que ficaram na planilha entram; os apagados ficam sem BowTie e fora da matriz. Aceita a planilha de relações deste site, a matriz no formato da equipe (MATRIZ_BT_UTE_XXX, com as células de vínculo pintadas) ou uma planilha com as colunas Cenário HAZOP e Cenário APR.")
+                help="Obrigatória para gerar a matriz e os BowTies. Só os cenários que ficaram na planilha entram; os apagados ficam sem BowTie e fora da matriz. Aceita a planilha de relações deste site, a matriz no formato da equipe (MATRIZ_BT_UTE_XXX, com as células de vínculo pintadas) ou uma planilha com as colunas Cenário HAZOP e Cenário APR. Se a planilha trouxer as abas ELEMENTOS, TC_CENARIOS e ELEMENTOS_PID, os elementos e as marcações 'sim' dos P&IDs são lidos dela.")
             rel_grupos = None
             rel_sig = ""
             fora_apr, fora_hz = [], []
@@ -217,6 +218,11 @@ if area == "BowTies APR + HAZOP":
                     st.success(f"Planilha aplicada: {total_rel} relação(ões) em {sum(1 for v in rel_links.values() if v)} cenário(s) HAZOP"
                                + (f" e {len({v for k, v in rel_grupos.items() if not str(k).startswith('#') and v and v > 0})} evento(s) topo." if rel_grupos else "."))
                     pendencias += list(avisos_rel)
+            # A planilha de relações pode trazer os elementos (ELEMENTOS, TC_CENARIOS e ELEMENTOS_PID).
+            abas_rel = abas_planilha(arquivo_rel.getvalue()) if arquivo_rel is not None and rel_sig else []
+            if lista_bytes is None and ({"ELEMENTOS", "ELEMENTOS_PID"} & set(abas_rel)):
+                lista_bytes = arquivo_rel.getvalue()
+                st.caption("Lista de elementos lida da planilha de relações (abas " + ", ".join(a for a in ("ELEMENTOS", "TC_CENARIOS", "ELEMENTOS_PID") if a in abas_rel) + ").")
             # Relações na tela: parte-se do evento topo (cenário IV/V da APR) e escolhem-se os HAZOP ligados a ele.
             hz_por_id = {h["ID"]: h for h in hazop_todos}
             for h in candidatos_hazop:
@@ -269,8 +275,19 @@ if area == "BowTies APR + HAZOP":
             current_sig = hashlib.sha256((signature + hashlib.sha256(lista_bytes or b"").hexdigest() + hashlib.sha256(lista_sap.getvalue() if lista_sap is not None else b"").hexdigest() + json.dumps(links,sort_keys=True) + json.dumps(grupos,sort_keys=True) + nome_projeto + rel_sig).encode()).hexdigest()
             if lista_bytes is not None:
                 try:
-                    elements, problems = parse_elements(lista_bytes)
+                    abas_lista = abas_planilha(lista_bytes)
+                    if "ELEMENTOS" in abas_lista or "ELEMENTOS_PID" not in abas_lista:
+                        elements, problems = parse_elements(lista_bytes)
+                    else:
+                        elements, problems = [], []
                     catalogo = parse_catalogo(lista_bytes)
+                    # Marcações 'sim' da aba ELEMENTOS_PID (na lista ou na planilha de relações).
+                    fonte_pid = lista_bytes if "ELEMENTOS_PID" in abas_lista else (arquivo_rel.getvalue() if "ELEMENTOS_PID" in abas_rel else None)
+                    if fonte_pid is not None:
+                        novos_pid, avisos_pid = elementos_pid(fonte_pid, candidatos_apr, hazop_todos + [h for h in candidatos_hazop if h["ID"] not in {x["ID"] for x in hazop_todos}],
+                                                              links, catalogo, elements)
+                        elements = elements + novos_pid
+                        pendencias += avisos_pid
                     sap = ler_sap(lista_sap.getvalue(), nome_projeto or "") if lista_sap is not None else None
                 except Exception as erro:
                     st.error("A lista de elementos não pôde ser lida.")

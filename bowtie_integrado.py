@@ -139,6 +139,144 @@ def parse_elements(data):
     return rows, issues
 
 
+def abas_planilha(data):
+    """Nomes das abas de um .xlsx (vazio quando o arquivo não abre)."""
+    try:
+        wb = load_workbook(BytesIO(data), read_only=True)
+        nomes = list(wb.sheetnames)
+        wb.close()
+        return nomes
+    except Exception:
+        return []
+
+
+_PRESSAO = re.compile(r"SOBREPRESS|PRESSAO|FORA DA ESPEC")
+
+
+def elementos_pid(data, apr_candidates, hazop_todos, links, catalogo, existentes=None):
+    """Lê a aba ELEMENTOS_PID (TAGs dos P&IDs com 'sim'/'não' por evento topo) e devolve
+    (elementos, avisos) no mesmo formato de parse_elements.
+
+    Cada coluna cujo cabeçalho começa pelo cenário (ex.: 'N1.2 (linha 12")') é um evento topo;
+    'sim' leva o elemento para esse cenário. O TC_LIST sai das colunas BARREIRA_SUGERIDA, LADO e
+    APLICA_A, com os códigos da aba TC_CENARIOS:
+    mitigadora = todas as consequências da APR (B7 sem as de explosão);
+    preventiva 'ameaças de pressão' = ameaças de pressão da APR e as do HAZOP ligado com pressão maior;
+    preventiva 'que não são de pressão' (e toda B1) = ameaças da APR sem as de pressão;
+    demais preventivas = todas as ameaças da APR.
+    Cenário sem linha na aba TC_CENARIOS não recebe elementos do P&ID (fica nas pendências),
+    para não misturar a numeração das ameaças.
+    """
+    if "ELEMENTOS_PID" not in abas_planilha(data):
+        return [], []
+    wb = load_workbook(BytesIO(data), read_only=True, data_only=True)
+    ws = wb["ELEMENTOS_PID"]
+    linhas = ws.iter_rows(values_only=True)
+    cab_txt = [str(v or "").strip() for v in next(linhas, ())]
+    cab = [re.sub(r"[^A-Z_]", "", _key(v).replace(" ", "_")) for v in cab_txt]
+
+    def col(*nomes):
+        return next((i for i, c in enumerate(cab) if c in nomes), None)
+
+    i_tag, i_desc, i_floc = col("TAG"), col("DESCRIPTION", "DESCRICAO"), col("FLOC")
+    i_bar, i_lado, i_apl, i_doc = col("BARREIRA_SUGERIDA", "BARREIRA"), col("LADO"), col("APLICA_A"), col("DOCUMENTO")
+    apr = {a["ID"]: a for a in apr_candidates}
+    hz = {h["ID"]: h for h in hazop_todos}
+    avisos, eventos = [], []
+    for i, t in enumerate(cab_txt):
+        m = re.match(r"^\s*(N?\d+(?:\.\d+)+)\b", t)
+        if not m:
+            continue
+        cen = normalizar_cenario(m.group(1))
+        if cen in apr or cen in hz:
+            eventos.append((i, cen))
+        else:
+            avisos.append(f"ELEMENTOS_PID: a coluna '{t}' é de um cenário que não está entre os IV/V lidos nos PDFs; ignorada.")
+    if i_tag is None or i_bar is None or not eventos:
+        wb.close()
+        avisos.append("ELEMENTOS_PID não aplicada: faltam as colunas TAG, BARREIRA_SUGERIDA ou as colunas dos eventos topo.")
+        return [], avisos
+    if not catalogo:
+        wb.close()
+        return [], avisos + ["ELEMENTOS_PID não aplicada: a lista de elementos usada não tem a aba TC_CENARIOS, que dá os códigos das ameaças e consequências. Envie a planilha de relações com as abas ELEMENTOS e TC_CENARIOS, sem lista separada, ou inclua a aba TC_CENARIOS na lista."]
+
+    def cel(linha, i):
+        return str(linha[i] or "").strip() if i is not None and i < len(linha) else ""
+
+    ja = {(normalizar_cenario(e.get("CENARIO_APR")), normalizar_cenario(e.get("CENARIO_HAZOP")), e.get("BARREIRA"), _key(e.get("TAG"))) for e in (existentes or []) if e.get("TAG")}
+    novos, repetidos, sem_cat, sem_tc = [], 0, set(), []
+    for n, linha in enumerate(linhas, 2):
+        if not linha:
+            continue
+        tag, desc = cel(linha, i_tag), cel(linha, i_desc)
+        marcados = [cen for i, cen in eventos if i < len(linha) and _key(linha[i]) == "SIM"]
+        if not marcados or (not tag and not desc):
+            continue
+        barreira = _key(cel(linha, i_bar)).replace(" ", "")
+        if not re.fullmatch(r"B(?:10|[1-9])", barreira):
+            avisos.append(f"ELEMENTOS_PID, linha {n}: {tag or desc} marcado com 'sim', mas a barreira '{cel(linha, i_bar)}' não é B1 a B10; não entrou.")
+            continue
+        lado = _key(cel(linha, i_lado))
+        mitigadora = lado.startswith("MITIG") if lado else int(barreira[1:]) >= 6
+        aplica = _key(cel(linha, i_apl))
+        for cen in marcados:
+            fonte = "APR" if cen in apr else "HAZOP"
+            itens = catalogo.get((fonte, cen))
+            if not itens:
+                sem_cat.add(cen); continue
+            destinos = []   # (CENARIO_APR, CENARIO_HAZOP, códigos)
+            if mitigadora:
+                cods = [c for c, d in itens if c.startswith("C") and not (barreira == "B7" and "EXPLOSAO" in _key(d))]
+                destinos.append((cen if fonte == "APR" else "", "" if fonte == "APR" else cen, cods))
+            else:
+                ameacas = [(c, d) for c, d in itens if c.startswith("A")]
+                if "PRESS" in aplica and "NAO SAO" not in aplica and barreira != "B1":
+                    cods = [c for c, d in ameacas if _PRESSAO.search(_key(d))]
+                    if cods:
+                        destinos.append((cen if fonte == "APR" else "", "" if fonte == "APR" else cen, cods))
+                    if fonte == "APR":
+                        for h, ligadas in links.items():
+                            if cen in (ligadas or []) and h in hz and "PRESSAO MAIOR" in _key(hz[h].get("Desvio")):
+                                cods_h = [c for c, _ in catalogo.get(("HAZOP", h), []) if c.startswith("A")]
+                                if cods_h:
+                                    destinos.append((cen, h, cods_h))
+                    if not destinos:
+                        destinos.append((cen if fonte == "APR" else "", "" if fonte == "APR" else cen, [c for c, _ in ameacas]))
+                        avisos.append(f"ELEMENTOS_PID, linha {n}: {tag or desc} é de pressão, mas o cenário {cen} não tem ameaça de pressão nem HAZOP de pressão maior ligado; entrou em todas as ameaças. Conferir o TC_LIST.")
+                elif barreira == "B1" or "NAO SAO" in aplica:
+                    destinos.append((cen if fonte == "APR" else "", "" if fonte == "APR" else cen, [c for c, d in ameacas if not _PRESSAO.search(_key(d))]))
+                else:
+                    destinos.append((cen if fonte == "APR" else "", "" if fonte == "APR" else cen, [c for c, _ in ameacas]))
+            for cen_a, cen_h, cods in destinos:
+                if not cods:
+                    sem_tc.append(f"{tag or desc} ({cen})"); continue
+                tc_hazop = bool(cen_a and cen_h)
+                chave = (cen_a, cen_h, barreira, _key(tag))
+                # HAZOP ligado à APR: o elemento da lista com só o CENARIO_HAZOP já entra neste BowTie.
+                if tag and (chave in ja or (cen_h and ("", cen_h, barreira, _key(tag)) in ja)):
+                    repetidos += 1; continue
+                ja.add(chave)
+                textos = dict(catalogo.get(("HAZOP", cen_h) if (tc_hazop or not cen_a) else ("APR", cen_a), []))
+                item = {k: "" for k in COLUMNS}
+                item.update({"CENARIO_APR": cen_a, "CENARIO_HAZOP": cen_h, "BARREIRA": barreira, "TAG": tag, "DESCRIPTION": desc,
+                             "FLOC": cel(linha, i_floc), "TC_LIST": ",".join(cods),
+                             "AMEACA_OU_CONSEQUENCIA": " | ".join(f"{c}: {textos.get(c, '')}" for c in cods),
+                             "REFERENCIAS": cel(linha, i_doc), "LINHA": f"{n} da aba ELEMENTOS_PID", "_PID": True})
+                if tc_hazop:
+                    item["_TC_FONTE"] = "HAZOP"
+                novos.append(item)
+    wb.close()
+    if novos:
+        avisos.append(f"ELEMENTOS_PID: {len(novos)} elemento(s) dos P&IDs entraram nos BowTies pelas marcações 'sim'; o TC_LIST foi montado pelas colunas LADO e APLICA_A. Conferir nas abas B1 a B10.")
+    if repetidos:
+        avisos.append(f"ELEMENTOS_PID: {repetidos} marcação(ões) já estavam na aba ELEMENTOS com a mesma TAG, barreira e cenário; não foram repetidas.")
+    if sem_cat:
+        avisos.append(f"ELEMENTOS_PID: os cenários {', '.join(sorted(sem_cat))} não estão na aba TC_CENARIOS; as marcações 'sim' deles não entraram.")
+    if sem_tc:
+        avisos.append("ELEMENTOS_PID: sem ameaça ou consequência compatível, não entraram: " + "; ".join(sem_tc[:15]) + (" ..." if len(sem_tc) > 15 else "") + ".")
+    return novos, avisos
+
+
 def parse_catalogo(data):
     """Lê a aba TC_CENARIOS da lista (FONTE, CENARIO, CODIGO, TIPO, DESCRICAO), se existir.
 
@@ -258,12 +396,21 @@ def _montar_codigos(aprs, linked_hazop, catalogo, top="", excluir=None):
     return ameacas, consequencias, mapa, origem, descartados
 
 
+def _fonte_tc(e):
+    """Cenário dono dos códigos do TC_LIST. Elemento do P&ID marcado num evento topo da APR, mas
+    ligado à ameaça de um HAZOP desse evento, vem com CENARIO_APR (escolhe o BowTie) e
+    _TC_FONTE = 'HAZOP' (os códigos são do HAZOP)."""
+    if e.get("_TC_FONTE") == "HAZOP" and e.get("CENARIO_HAZOP"):
+        return ("HAZOP", e["CENARIO_HAZOP"])
+    return ("APR", e["CENARIO_APR"]) if e.get("CENARIO_APR") else ("HAZOP", e.get("CENARIO_HAZOP"))
+
+
 def _remapear_elemento(e, mapa):
     """Troca os códigos do TC_LIST da lista pelos códigos finais da aba BT.
     Códigos que apontam para item descartado saem do TC_LIST e ficam em _FORA."""
     if not e.get("TC_LIST"):
         return e
-    fonte, cen = ("APR", e["CENARIO_APR"]) if e.get("CENARIO_APR") else ("HAZOP", e.get("CENARIO_HAZOP"))
+    fonte, cen = _fonte_tc(e)
     codigos = [c for c in re.split(r"[\s,;]+", _key(e["TC_LIST"])) if c]
     novos, fora = [], []
     for c in codigos:
@@ -1169,7 +1316,7 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
         if excluir:
             sobra, ajustados = [], 0
             for e in elements:
-                fonte_e = ("APR", e["CENARIO_APR"]) if e.get("CENARIO_APR") else ("HAZOP", e.get("CENARIO_HAZOP"))
+                fonte_e = _fonte_tc(e)
                 if e.get("_FORA") and not e.get("TC_LIST") and all((*fonte_e, c) in retirados for c in e["_FORA"]):
                     issue_list.append(f"{ref}: {e['TAG']} ({e['BARREIRA']}, linha {e['LINHA']} da lista) saiu do BowTie: só protegia {', '.join(e['_FORA'])}, retirado(s) na aba AMEACAS_CONSEQUENCIAS.")
                     continue
@@ -1180,11 +1327,11 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
             if ajustados:
                 issue_list.append(f"{ref}: {ajustados} elemento(s) perderam no TC_LIST os códigos das ameaças e consequências marcadas com \"não\" e continuam no BowTie pelos demais códigos.")
         for e in elements:
-            fonte_e = ("APR", e["CENARIO_APR"]) if e.get("CENARIO_APR") else ("HAZOP", e.get("CENARIO_HAZOP"))
+            fonte_e = _fonte_tc(e)
             if e.get("_FORA") and all((*fonte_e, c) in retirados for c in e["_FORA"]):
                 continue
             if e.get("_FORA"):
-                issue_list.append(f"{ref}: {e['TAG']} ({e['BARREIRA']}, linha {e['LINHA']} da lista) citava {', '.join(e['_FORA'])} do {'APR ' + e['CENARIO_APR'].lstrip('N') if e.get('CENARIO_APR') else 'HAZOP ' + e.get('CENARIO_HAZOP','').lstrip('N')}, item que não entra no BowTie; o código foi retirado do TC_LIST.")
+                issue_list.append(f"{ref}: {e['TAG']} ({e['BARREIRA']}, linha {e['LINHA']} da lista) citava {', '.join(e['_FORA'])} do {fonte_e[0]} {str(fonte_e[1] or '').lstrip('N')}, item que não entra no BowTie; o código foi retirado do TC_LIST.")
     else:
         origem = {}
         textos_a = []
