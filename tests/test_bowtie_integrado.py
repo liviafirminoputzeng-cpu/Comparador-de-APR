@@ -447,3 +447,36 @@ def test_elementos_pid_nao_repete_tag_da_aba_elementos_e_exige_catalogo():
     assert any("já estavam na aba ELEMENTOS" in a for a in avisos)
     novos, avisos = elementos_pid(data, aprs, hz, links, {}, [])
     assert novos == [] and any("TC_CENARIOS" in a for a in avisos)
+
+
+def test_lista_de_locais_sap_do_term_filtra_pela_usina():
+    from bowtie_integrado import ler_sap
+    data = _xlsx({"Export": [["Usina", "Centro", "Local", "Descrição do Local", "CD ABC"],
+                             ["UTE-BF", "0238", "0238.X.1", "PSV-90001 OUTRA USINA", ""],
+                             ["UTE-VLA", "0296", "JSEGAL.SITO.VALV01.000001", "PSV-90001 SAIDA FILTRO SCRUBBER /SO", ""],
+                             ["UTE-VLA", "0296", "JSEGAL.SITO", "SISTEMA DE GAS", ""]]})
+    sap = ler_sap(data, "UTE-VLA")
+    assert sap == {"PSV-90001": ("PSV-90001 SAIDA FILTRO SCRUBBER /SO", "JSEGAL.SITO.VALV01.000001")}
+
+
+def test_tag_fora_do_sap_nao_entra_no_bowtie():
+    import io, zipfile
+    from openpyxl import load_workbook
+    from bowtie_integrado import assemble
+    apr = {"ID": "N4.2", "Nó": 4, "Sistema": "X", "Perigo": "Vazamento", "Sev S": "IV",
+           "Causas": "- Corrosão", "Possíveis efeitos": "- Incêndio"}
+    base = {"CENARIO_APR": "N4.2", "CENARIO_HAZOP": "", "SITE CODE": "", "ID": "", "FLOC": "", "AMEACA_OU_CONSEQUENCIA": ""}
+    elementos = [dict(base, BARREIRA="B5", TAG="PSV-1", DESCRIPTION="PSV", TC_LIST="A1", LINHA=2),
+                 dict(base, BARREIRA="B3", TAG="LAHH-9", DESCRIPTION="ALARME", TC_LIST="A1", LINHA=3),
+                 dict(base, BARREIRA="B3", TAG="PE-3UTE-01", DESCRIPTION="PROCEDIMENTO", TC_LIST="A1", LINHA=4),
+                 dict(base, BARREIRA="B6", TAG="", DESCRIPTION="DIQUE", TC_LIST="C1", LINHA=5)]
+    sap = {"PSV-1": ("PSV-1 VALVULA", "X.1")}
+    pack, issues, _ = assemble([apr], [], {}, elementos, "UTE-X", None, {"N4.2": 1}, sap=sap)
+    wb = load_workbook(io.BytesIO(zipfile.ZipFile(io.BytesIO(pack)).read(
+        [n for n in zipfile.ZipFile(io.BytesIO(pack)).namelist() if n.endswith(".xlsm")][0])), keep_vba=True)
+    tags = lambda b: [wb[b].cell(r, 5).value for r in range(2, wb[b].max_row + 1) if wb[b].cell(r, 5).value or wb[b].cell(r, 6).value]
+    assert tags("B5") == ["PSV-1"] and tags("B3") == ["PE-3UTE-01"] and tags("B6") == [None]
+    assert any("LAHH-9 (B3)" in i and "não está na lista SAP" in i for i in issues)
+    # sem lista SAP não filtra
+    pack, issues, _ = assemble([apr], [], {}, elementos, "UTE-X", None, {"N4.2": 1})
+    assert not any("não está na lista SAP" in i for i in issues)
