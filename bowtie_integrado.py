@@ -1242,13 +1242,21 @@ def _tag(valor):
     return re.sub(r"\s+", "", _key(valor))
 
 
+def _e_procedimento_ou_linha(e):
+    """Procedimento (PE-, SM) ou linha/tubulação (DESCRIPTION 'LINHA' ou 'TUBULAÇÃO', ou TAG de linha
+    como 12"-GNT-90001-GBD2): não precisa estar no SAP nem ter FLOC."""
+    tag = _key(e.get("TAG"))
+    return (_key(e.get("DESCRIPTION")) in ("LINHA", "TUBULACAO") or re.match(r"(PE-|SM\s*-?\d)", tag) is not None
+            or re.match(r'^\d[\d /]*"\s*-', str(e.get("TAG") or "").strip()) is not None)
+
+
 def _no_sap(e, sap, flocs_sap=None):
     """Elemento que pode entrar no BowTie quando a lista SAP foi enviada: TAG encontrada no SAP,
     FLOC da lista presente no SAP, procedimento (PE-, SM) ou item sem TAG."""
     tag = str(e.get("TAG") or "").strip()
     if not tag or sap is None:
         return True
-    if _key(e.get("DESCRIPTION")) == "LINHA" or re.match(r"(PE-|SM\s*-?\d)", _key(tag)):
+    if _e_procedimento_ou_linha(e):
         return True
     if sap.get(_tag(tag)):
         return True
@@ -1536,7 +1544,7 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
                 for c in range(1, 13):
                     ws.cell(pos, c)._style = copy(ws.cell(2, c)._style)
             descr, floc = e.get("DESCRIPTION", ""), e.get("FLOC", "")
-            sem_sap = _key(descr) == "LINHA" or re.match(r"(PE-|SM\s*-?\d)", _key(e["TAG"])) is not None
+            sem_sap = _e_procedimento_ou_linha(e)
             if sap is not None:
                 achado = sap.get(_tag(e["TAG"])) if e["TAG"] else None
                 if achado:
