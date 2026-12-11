@@ -1185,7 +1185,9 @@ SEM_COR = PatternFill(fill_type=None)
 def ler_sap(data, project=""):
     """Lê a lista SAP da unidade e devolve {TAG: (DESCRIPTION, FLOC)}.
 
-    Aceita dois formatos:
+    Aceita três formatos:
+    Lista de Locais SAP do TERM (aba Export: Usina, Centro, Local, Descrição do Local), filtrada
+    pela usina do projeto, com a TAG na primeira palavra da descrição;
     exportação do SAP (colunas "Loc.instalação" e "Descrição"), em que a TAG é a primeira
     palavra da descrição (ex.: "PSV-90001 SAIDA FILTRO SCRUBBER /SO"), como a "locais SAP VLA";
     planilha usada no PROCV da equipe (aba com o código da unidade; cabeçalho TAG, FLOC e
@@ -1199,6 +1201,18 @@ def ler_sap(data, project=""):
     sap = {}
     for pos, linha in enumerate(linhas[:10]):
         cab = [re.sub(r"[^A-Z]", "", _key(v)) for v in (linha or ())]
+        if "TAG" not in cab and "LOCAL" in cab and any(c.startswith("DESCRICAODOLOCAL") for c in cab):
+            # Lista de Locais SAP do TERM (aba Export): Usina, Centro, Local, Descrição do Local.
+            ifl = cab.index("LOCAL"); ide = next(i for i, c in enumerate(cab) if c.startswith("DESCRICAODOLOCAL"))
+            ius = cab.index("USINA") if "USINA" in cab else None
+            dados = [l for l in linhas[pos + 1:] if l and len(l) > max(ifl, ide) and l[ifl] and l[ide]]
+            if ius is not None and any(_key(l[ius]).replace(" ", "-") == alvo for l in dados if len(l) > ius):
+                dados = [l for l in dados if len(l) > ius and _key(l[ius]).replace(" ", "-") == alvo]
+            for l in dados:
+                desc = str(l[ide]).strip(); tag = _tag(desc.split(" ")[0])
+                if re.search(r"\d", tag):
+                    sap.setdefault(tag, (desc, str(l[ifl]).strip()))
+            return sap
         if "TAG" not in cab and any(c.startswith("LOCINSTAL") for c in cab) and "DESCRICAO" in cab:
             ifl = next(i for i, c in enumerate(cab) if c.startswith("LOCINSTAL")); ide = cab.index("DESCRICAO")
             for l in linhas[pos + 1:]:
@@ -1226,6 +1240,19 @@ def ler_sap(data, project=""):
 
 def _tag(valor):
     return re.sub(r"\s+", "", _key(valor))
+
+
+def _no_sap(e, sap, flocs_sap=None):
+    """Elemento que pode entrar no BowTie quando a lista SAP foi enviada: TAG encontrada no SAP,
+    FLOC da lista presente no SAP, procedimento (PE-, SM) ou item sem TAG."""
+    tag = str(e.get("TAG") or "").strip()
+    if not tag or sap is None:
+        return True
+    if _key(e.get("DESCRIPTION")) == "LINHA" or re.match(r"(PE-|SM\s*-?\d)", _key(tag)):
+        return True
+    if sap.get(_tag(tag)):
+        return True
+    return bool(flocs_sap and e.get("FLOC") and _key(e["FLOC"]) in flocs_sap)
 
 
 def _celula_bt(ws, coord, valor, fill=None):
@@ -1282,6 +1309,16 @@ def build_bowtie(aprs, linked_hazop, elements, project, issue_list, catalogo=Non
     wb = load_workbook(TEMPLATE, keep_vba=True)
     bt = wb["BT"]
     ref = nome or (aprs[0]["ID"] if aprs else linked_hazop[0]["ID"])
+    # Com a lista SAP enviada, equipamento ou instrumento cuja TAG não está no SAP não entra no BowTie.
+    # Ficam: procedimentos (PE-, SM), itens sem TAG (dique, proteção, plano de resposta) e TAG cujo FLOC está no SAP.
+    if sap is not None:
+        flocs_sap = {_key(v[1]) for v in sap.values() if v and len(v) > 1 and v[1]}
+        fora_sap = [e for e in elements if not _no_sap(e, sap, flocs_sap)]
+        if fora_sap:
+            elements = [e for e in elements if _no_sap(e, sap, flocs_sap)]
+            tags_fora = list(dict.fromkeys(f"{e['TAG']} ({e['BARREIRA']})" for e in fora_sap))
+            issue_list.append(f"{ref}: {len(tags_fora)} elemento(s) não entraram no BowTie porque a TAG não está na lista SAP: "
+                              + ", ".join(tags_fora[:25]) + (" ..." if len(tags_fora) > 25 else "") + ".")
     sites = {_key(e["SITE CODE"]) for e in elements if e.get("SITE CODE")}
     ids = {_key(e["ID"]) for e in elements if e.get("ID")}
     if len(sites) > 1: issue_list.append(f"{ref}: a lista traz SITE CODE diferentes ({', '.join(sorted(sites))}); usado {codigo_projeto(project)}.")
