@@ -373,3 +373,77 @@ def test_aba_traz_itens_da_lista_e_sim_adiciona_item_que_a_lista_nao_tem():
     bt = load_workbook(io.BytesIO(z.read([n for n in z.namelist() if n.endswith(".xlsm")][0])), keep_vba=True)["BT"]
     assert [bt.cell(r, 3).value for r in (6, 7, 8)] == ["RUPTURA DE TUBULAÇÃO", "COLISÃO VEICULAR", None]
     assert any("Colisão veicular" in i and "associar as barreiras" in i for i in issues)
+
+
+def _planilha_pid(marcas, extra_elementos=None):
+    """Planilha de relações com ELEMENTOS, TC_CENARIOS e ELEMENTOS_PID (formato da UTE-VLA)."""
+    cab_el = ["CENARIO_APR", "CENARIO_HAZOP", "BARREIRA", "SITE CODE", "ID", "TAG", "DESCRIPTION", "FLOC", "TC_LIST"]
+    tc = [["FONTE", "CENARIO", "CODIGO", "TIPO", "DESCRICAO"],
+          ["APR", "N1.2", "A1", "AMEACA", "Ruptura da tubulação"], ["APR", "N1.2", "A2", "AMEACA", "Colisão"],
+          ["APR", "N1.2", "C1", "CONSEQUENCIA", "Jato de fogo"], ["APR", "N1.2", "C2", "CONSEQUENCIA", "Explosão"],
+          ["APR", "N1.4", "A1", "AMEACA", "Ruptura"], ["APR", "N1.4", "C1", "CONSEQUENCIA", "Incêndio"],
+          ["HAZOP", "N1.1.5", "A1", "AMEACA", "Recebimento do gás com desvio de pressão"]]
+    pid = [["TAG", "DESCRIPTION", "FLOC", "LISTA_SAP", "DOCUMENTO", "O_QUE_O_PID_MOSTRA", "BARREIRA_SUGERIDA", "LADO", "APLICA_A",
+            "JUSTIFICATIVA", "JA_NA_ABA_ELEMENTOS", 'N1.2 (linha 12")', 'N1.4 (linha 8")']]
+    pid += marcas
+    return _xlsx({"ELEMENTOS": [cab_el] + (extra_elementos or []), "TC_CENARIOS": tc, "ELEMENTOS_PID": pid})
+
+
+def _cenarios_pid():
+    aprs = [{"ID": "N1.2", "Nó": 1, "Causas": "- Ruptura da tubulação\n- Colisão", "Possíveis efeitos": "- Jato de fogo\n- Explosão"},
+            {"ID": "N1.4", "Nó": 1, "Causas": "- Ruptura", "Possíveis efeitos": "- Incêndio"}]
+    hz = [{"ID": "N1.1.5", "Desvio": "Pressão Maior", "Causa": "-Recebimento do gás com desvio de pressão"}]
+    return aprs, hz, {"N1.1.5": ["N1.2", "N1.4"]}
+
+
+def test_elementos_pid_sim_leva_elemento_ao_evento_marcado():
+    from bowtie_integrado import elementos_pid
+    aprs, hz, links = _cenarios_pid()
+    data = _planilha_pid([
+        ["HS-1", "BOTOEIRA", "X.1", "", "DE-1", "", "B8", "Mitigadora", "Todas as consequências", "", "", "sim", "não"],
+        ["FT-1", "FILTRO", "X.2", "", "DE-1", "", "B1", "Preventiva", "Ameaças da APR que não são de pressão", "", "", "Sim", ""],
+        ["SPDA", "SPDA", "", "", "DE-1", "", "B7", "Mitigadora", "Todas as consequências", "", "", "sim", "não"],
+        ["LG-1", "VISOR", "", "", "DE-1", "", "B3", "Preventiva", "", "", "", "não", "não"]])
+    novos, avisos = elementos_pid(data, aprs, hz, links, parse_catalogo(data), [])
+    por_tag = {(e["TAG"], e["CENARIO_APR"]): e for e in novos}
+    assert set(por_tag) == {("HS-1", "N1.2"), ("FT-1", "N1.2"), ("SPDA", "N1.2")}
+    assert por_tag[("HS-1", "N1.2")]["TC_LIST"] == "C1,C2" and por_tag[("HS-1", "N1.2")]["BARREIRA"] == "B8"
+    assert por_tag[("FT-1", "N1.2")]["TC_LIST"] == "A1,A2"
+    assert por_tag[("SPDA", "N1.2")]["TC_LIST"] == "C1"          # B7 não entra em explosão
+    assert por_tag[("HS-1", "N1.2")]["REFERENCIAS"] == "DE-1"
+    assert any("3 elemento(s)" in a for a in avisos)
+
+
+def test_elementos_pid_pressao_usa_ameaca_do_hazop_so_no_evento_marcado():
+    import io, zipfile
+    from openpyxl import load_workbook
+    from bowtie_integrado import elementos_pid, assemble
+    aprs, hz, links = _cenarios_pid()
+    data = _planilha_pid([["PSV-1", "PSV", "X.3", "", "DE-2", "", "B5", "Preventiva", "Ameaças de pressão", "", "", "não", "sim"]])
+    catalogo = parse_catalogo(data)
+    novos, _ = elementos_pid(data, aprs, hz, links, catalogo, [])
+    assert len(novos) == 1
+    e = novos[0]
+    assert (e["CENARIO_APR"], e["CENARIO_HAZOP"], e["TC_LIST"], e.get("_TC_FONTE")) == ("N1.4", "N1.1.5", "A1", "HAZOP")
+    hz_full = [dict(hz[0], **{"Nó": 1, "Consequência": "- Rompimento"})]
+    pack, issues, _ = assemble(aprs, hz_full, links, novos, "UTE-X", catalogo, {"N1.2": 1, "N1.4": 2})
+    z = zipfile.ZipFile(io.BytesIO(pack))
+    def b5(n):
+        wb = load_workbook(io.BytesIO(z.read([x for x in z.namelist() if f"#0{n}_" in x and x.endswith(".xlsm")][0])), keep_vba=True)
+        return [(wb["B5"].cell(r, 5).value, wb["B5"].cell(r, 10).value) for r in range(2, wb["B5"].max_row + 1) if wb["B5"].cell(r, 5).value]
+    assert b5(1) == []                       # não marcado no N1.2
+    assert b5(2) == [("PSV-1", "A2")]        # no N1.4: ameaça do HAZOP, que vem depois da A1 da APR
+
+
+def test_elementos_pid_nao_repete_tag_da_aba_elementos_e_exige_catalogo():
+    from bowtie_integrado import elementos_pid
+    aprs, hz, links = _cenarios_pid()
+    existentes = [{"CENARIO_APR": "", "CENARIO_HAZOP": "N1.1.5", "BARREIRA": "B5", "TAG": "PSV-1"},
+                  {"CENARIO_APR": "N1.2", "CENARIO_HAZOP": "", "BARREIRA": "B8", "TAG": "HS-1"}]
+    data = _planilha_pid([["PSV-1", "PSV", "", "", "", "", "B5", "Preventiva", "Ameaças de pressão", "", "", "sim", "sim"],
+                          ["HS-1", "BOT", "", "", "", "", "B8", "Mitigadora", "", "", "", "sim", "sim"]])
+    novos, avisos = elementos_pid(data, aprs, hz, links, parse_catalogo(data), existentes)
+    assert [(e["TAG"], e["CENARIO_APR"]) for e in novos] == [("HS-1", "N1.4")]
+    assert any("já estavam na aba ELEMENTOS" in a for a in avisos)
+    novos, avisos = elementos_pid(data, aprs, hz, links, {}, [])
+    assert novos == [] and any("TC_CENARIOS" in a for a in avisos)
