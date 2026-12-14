@@ -1,0 +1,4 @@
+[theme]
+# O site usa fundo claro (CSS do app.py). Fixar o tema claro evita caixas escuras e textos
+# apagados quando o navegador ou o sistema do usuário está em modo escuro.
+base = "light"
