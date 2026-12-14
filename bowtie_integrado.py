@@ -1713,15 +1713,38 @@ def _sem_bowtie(nome, threats, effects, cenarios):
             "O cenário também fica fora da matriz, como os marcados com 0.")
 
 
+def ligar_pelo_evento(apr_candidates, hazop_candidates, links, grupos):
+    """HAZOP sem vínculo na aba RELACOES, mas com o mesmo nº de evento topo de uma APR na aba
+    EVENTOS_TOPO, entra no BowTie dessa APR: fica ligado a todas as APR desse evento.
+    Devolve (links, avisos); não altera o dicionário recebido."""
+    links = {k: list(v or []) for k, v in (links or {}).items()}
+    eventos = _eventos(apr_candidates, grupos or {})
+    avisos = []
+    for h in hazop_candidates:
+        hid = h["ID"]
+        if links.get(hid) or hid not in (grupos or {}):
+            continue
+        try:
+            num = int(grupos[hid] or 0)
+        except (TypeError, ValueError):
+            continue
+        if num > 0 and num in eventos:
+            links[hid] = [a["ID"] for a in eventos[num]]
+            avisos.append(f"HAZOP {hid}: sem vínculo na aba RELACOES; entrou no BowTie #{num:02d} pelo nº da aba EVENTOS_TOPO "
+                          f"e ficou ligado às APR desse evento ({', '.join(links[hid])}).")
+    return links, avisos
+
+
 def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=None,grupos=None,relatorio_apr="",relatorio_hazop="",sap=None,excluir=None):
     """Gera um BowTie por evento topo e a matriz APR x HAZOP no formato da equipe."""
     grupos=grupos or agrupar_eventos_topo(apr_candidates)
+    links,avisos_evento=ligar_pelo_evento(apr_candidates,hazop_candidates,links,grupos)
     excluir={k:v for k,v in (excluir or {}).items() if not str(k).startswith("#")}
     excluir["#USADOS"]=set()
     apr_ids={c["ID"] for c in apr_candidates};hazop_ids={c["ID"] for c in hazop_candidates}
     erro_lista,_=conferir_cenarios_lista(elements,apr_ids,hazop_ids)
     if erro_lista: raise ValueError(erro_lista)
-    issues=["Os vínculos APR–HAZOP e a efetividade dos elementos nas barreiras precisam de validação técnica conforme Anexo 1D e Guia Bow Tie."];valid=[]
+    issues=["Os vínculos APR–HAZOP e a efetividade dos elementos nas barreiras precisam de validação técnica conforme Anexo 1D e Guia Bow Tie."]+avisos_evento;valid=[]
     for e in elements:
         ai=e.get("CENARIO_APR","").strip();hi=e.get("CENARIO_HAZOP","").strip()
         if (ai and ai not in apr_ids) or (hi and hi not in hazop_ids):
@@ -1778,9 +1801,6 @@ def assemble(apr_candidates,hazop_candidates,links,elements,project,catalogo=Non
                 num=int(grupos[h["ID"]] or 0)
                 if num<=0:
                     issues.append(f"HAZOP {h['ID']}: marcado como sem BowTie (EVENTO_TOPO_N = 0).")
-                    continue
-                if num in eventos:
-                    issues.append(f"HAZOP {h['ID']}: nº {num} já é de um BowTie da APR; ligue o HAZOP a essa APR na aba RELACOES para ele entrar nesse BowTie.")
                     continue
             else:
                 proximo+=1; num=proximo

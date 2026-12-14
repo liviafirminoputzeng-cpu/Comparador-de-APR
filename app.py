@@ -24,7 +24,7 @@ from analise_export import excel_hazop, excel_matriz_apr
 from bowtie_integrado import (
     agrupar_eventos_topo, assemble, empty_elements_template, excel_matriz_bt, ler_planilha_relacoes, nome_evento_topo, parse_catalogo, parse_elements,
     PlanilhaDeOutroEstudo, cenarios_da_planilha, conferir_cenarios_lista, ler_ameacas_consequencias, ler_sap, planilha_relacoes,
-    abas_planilha, elementos_pid,
+    abas_planilha, elementos_pid, ligar_pelo_evento,
 )
 
 
@@ -268,6 +268,9 @@ if area == "BowTies APR + HAZOP":
             numeros = {k: n for k, n in grupos.items() if not str(k).startswith("#")}
             st.caption("Nomes: " + "; ".join(sorted({nome_evento_topo(n, nome_projeto or "PROJETO") for n in numeros.values() if n and n > 0}))
                        + (f". Sem BowTie: {', '.join(sorted(k for k, n in numeros.items() if not n))}" if any(not n for n in numeros.values()) else ""))
+            # HAZOP com o mesmo nº de evento topo de uma APR (aba EVENTOS_TOPO) entra no BowTie dessa APR.
+            links, avisos_evento = ligar_pelo_evento(candidatos_apr, candidatos_hazop, links, grupos)
+            pendencias += avisos_evento
             rel_apr = st.session_state.get("bt_rel_apr", ""); rel_hazop = st.session_state.get("bt_rel_hazop", "")
             st.markdown("#### Matriz APR x HAZOP")
             st.download_button("Baixar matriz APR x HAZOP no formato da equipe (.xlsx)", type="primary" if arquivo_rel is not None else "secondary",
