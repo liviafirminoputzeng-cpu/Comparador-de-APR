@@ -488,3 +488,18 @@ def test_linha_entra_sem_floc_e_sem_sap():
     assert _no_sap({"TAG": '12"-GNT-90001-GBD2', "DESCRIPTION": "TUBULAÇÃO", "FLOC": ""}, sap)
     assert _no_sap({"TAG": '1 1/2"-GNT-90004-GBD2', "DESCRIPTION": "", "FLOC": ""}, sap)
     assert not _no_sap({"TAG": "HS-90010A", "DESCRIPTION": "BOTOEIRA", "FLOC": ""}, sap)
+
+
+def test_hazop_com_numero_de_evento_da_apr_entra_no_bowtie_dela():
+    from bowtie_integrado import ligar_pelo_evento
+    apr = [{"ID": "N2.2"}, {"ID": "N2.3"}]
+    hazop = [{"ID": "N2.6.7"}, {"ID": "N2.7.2"}, {"ID": "N2.7.3"}, {"ID": "N5.1.7"}]
+    links = {"N2.6.7": ["N2.2"]}
+    grupos = {"N2.2": 7, "N2.3": 7, "N2.6.7": 7, "N2.7.2": 7, "N2.7.3": 0, "N5.1.7": 18}
+    novos, avisos = ligar_pelo_evento(apr, hazop, links, grupos)
+    # sem vínculo e com o nº 7 da APR: liga às duas APR do evento 7
+    assert novos["N2.7.2"] == ["N2.2", "N2.3"]
+    # já ligado, com 0 ou com nº só de HAZOP: não muda
+    assert novos["N2.6.7"] == ["N2.2"] and "N2.7.3" not in novos and "N5.1.7" not in novos
+    assert len(avisos) == 1 and "N2.7.2" in avisos[0]
+    assert links == {"N2.6.7": ["N2.2"]}      # o dicionário recebido não é alterado
