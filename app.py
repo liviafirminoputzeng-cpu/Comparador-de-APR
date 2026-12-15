@@ -113,6 +113,21 @@ if area == "BowTies APR + HAZOP":
             help="Uma planilha só, com as relações e as barreiras: RELACOES, EVENTOS_TOPO e AMEACAS_CONSEQUENCIAS (cenários, vínculos APR x HAZOP, eventos topo e sim/não das ameaças e consequências) e ELEMENTOS, TC_CENARIOS e ELEMENTOS_PID (barreiras da APR/HAZOP e marcações 'sim' dos P&IDs). Só os cenários que ficaram na planilha entram; os apagados ficam sem BowTie e fora da matriz. Também aceita a matriz no formato da equipe ou uma planilha com as colunas Cenário HAZOP e Cenário APR; sem as abas de barreiras, os BowTies saem sem elementos.")
     lista_sap = st.file_uploader("Lista SAP da unidade (XLSX, opcional): preenche DESCRIPTION e FLOC pela TAG", type=["xlsx"], key=f"bt_sap_{generation}",
         help="A mesma planilha usada no PROCV dos BowTies (aba com o código da unidade, ex.: UTE-CBT; colunas TAG, FLOC e DESCRIPTION, ou A = TAG, B = FLOC, C = DESCRIPTION).")
+
+
+    def recarregar_mantendo_arquivos():
+        # Apaga o que foi lido e gerado antes (cenários, relações, quadros de edição e ZIP), mas não os campos de envio:
+        # na próxima execução o site lê de novo os arquivos que estão nos campos.
+        manter = {"bt_project_name", "bt_upload_generation", "bt_recarregar"} | {f"{k}_{generation}" for k in ("bt_apr_pdf", "bt_hazop_pdf", "bt_rel_upload", "bt_sap")}
+        for chave in [k for k in st.session_state.keys() if str(k).startswith("bt_") and k not in manter]:
+            del st.session_state[chave]
+        st.session_state["bt_recarregado"] = True
+
+    st.button("Recarregar mantendo os arquivos", key="bt_recarregar", on_click=recarregar_mantendo_arquivos,
+              help="Use depois de trocar um arquivo (por exemplo, a planilha de relações e barreiras): o site lê de novo a APR, o HAZOP, "
+                   "a planilha e a lista SAP que estão nos campos, sem precisar enviá-los outra vez. Depois clique em Gerar.")
+    if st.session_state.pop("bt_recarregado", False):
+        st.success("Arquivos lidos de novo. Confira os números abaixo e clique em Gerar.")
     pdf_apr_bytes = pdf_apr.getvalue() if pdf_apr else None
     pdf_hazop_bytes = pdf_hazop.getvalue() if pdf_hazop else None
     lista_bytes = None
